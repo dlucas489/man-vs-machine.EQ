@@ -1,0 +1,40 @@
+{
+  "id": "prediction-a8db8944738a4cbf1497568fbc4964ea",
+  "clip_id": "clip-662d77f12266740ea1ff9105",
+  "model": "wav2vec2",
+  "fingerprint": "5a3c140560a5100bcfa055e7810c4386d5afcb72cb4f9280f63347a09349c8a9",
+  "configuration": {
+    "model": "wav2vec2",
+    "repository": "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim",
+    "revision": "6eba34a2485ea31cb03600241787c3a5edab8626",
+    "preprocessing": "mono-librosa16000-fullclip-v1",
+    "adapter_sha256": "7652836ca8dd0d1f58b039a367d509954c5477b85d781c721ff9b793de5e4fc4",
+    "versions": {
+      "torch": "2.14.1",
+      "transformers": "4.45.2",
+      "librosa": "0.11.0",
+      "huggingface-hub": "0.36.2",
+      "numpy": "2.5.4",
+      "loralib": "0.1.2"
+    },
+    "device": "cpu",
+    "output_order": [
+      "arousal",
+      "dominance",
+      "valence"
+    ]
+  },
+  "run_id": "run-90db1f2c50dd",
+  "created_at": "2026-10-25T21:06:10.144803+00:00",
+  "raw": {
+    "arousal": 0.48844730854034424,
+    "dominance": 0.5710338354110718,
+    "valence": 0.4452325701713562
+  },
+  "normalized": {
+    "arousal": 0.48844730854034424,
+    "dominance": 0.5710338354110718,
+    "valence": 0.4452325701713562
+  },
+  "outside_unit_interval": false
+}

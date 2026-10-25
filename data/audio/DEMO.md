@@ -6,7 +6,7 @@ Ten complete LibriSpeech speech recordings for demonstrating the application whi
 
 ## Use
 
-Refresh the app, then open **Sessions & sandbox → DEMO-01 → Open session**, or create another sandbox session for **Demo Experiment 1 — sandbox**. The default is one listen, three 1–7 SAM ratings, and submit/next. Sandbox responses are excluded from metrics until explicitly included in Review ratings.
+A fresh **DEMO-01** session is prepared in the current local workspace: refresh the app and open **Sessions & sandbox → DEMO-01 → Open session**. On another checkout, create a sandbox session for **Demo Experiment 1 — sandbox**. The default is one listen, three 1–7 SAM ratings, and submit/next. Sandbox responses are excluded from metrics until explicitly included in Review ratings.
 
 The model runner accepts all ten complete clips. They are mono PCM16 WAV at 16 kHz, 3.37–6.30 seconds each, and 46.355 seconds total. No audio is truncated or split.
 
@@ -16,7 +16,7 @@ The model runner accepts all ten complete clips. They are mono PCM16 WAV at 16 k
 - License: [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
 - Download: https://www.openslr.org/resources/12/dev-clean.tar.gz
 - Modification: complete original FLAC recordings were decoded to PCM16 WAV; sample rate and channel count were preserved.
-- Original archive paths and checksums are retained in the individual clip records.
+- Original archive paths and checksums of the included WAV files are retained in the individual clip records.
 
 ## Included clips
 
@@ -39,3 +39,9 @@ The model runner accepts all ten complete clips. They are mono PCM16 WAV at 16 k
 - Experiment: `experiment-4032a61fc22f`
 
 Illustrative references are explicitly marked `annotation_kind: illustrative_demo`. Model predictions contain actual model outputs and are independent of these reference values. Neither the included clips nor the illustrative references should enter the eventual MSP-Podcast experiment.
+
+## Verified model outputs
+
+All three models completed this pack locally on a 16 GB Apple computer using the CPU, one model at a time: ten triplets per model, 30 total, without inference errors. The saved model run records the exact checkpoints, library versions, preprocessing, and device. The included outputs are real model predictions; comparisons against the illustrative references demonstrate the calculations rather than establish emotion-recognition accuracy.
+
+The first run downloads model weights into the persistent Hugging Face cache outside this repository. Subsequent matching runs reuse the saved predictions; a new audio pack can reuse unchanged audio/model combinations too. The basic setup intentionally excludes model dependencies and weights; model installation is documented in `docs/models.md`.

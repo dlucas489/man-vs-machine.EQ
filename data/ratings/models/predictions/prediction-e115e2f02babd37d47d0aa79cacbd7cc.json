@@ -1,0 +1,41 @@
+{
+  "id": "prediction-e115e2f02babd37d47d0aa79cacbd7cc",
+  "clip_id": "clip-8392c120cc8267e70483867f",
+  "model": "whisper",
+  "fingerprint": "0c55501c354073fb03c535268be4f9e42bb7dbc19afdf8140d760393f6c57c08",
+  "configuration": {
+    "model": "whisper",
+    "repository": "tiantiaf/whisper-large-v3-msp-podcast-emotion-dim",
+    "revision": "09fe2573a1e636bad9333c408d9bd523f888145a",
+    "preprocessing": "mono-librosa16000-fullclip-v1",
+    "adapter_sha256": "7652836ca8dd0d1f58b039a367d509954c5477b85d781c721ff9b793de5e4fc4",
+    "versions": {
+      "torch": "2.14.1",
+      "transformers": "4.45.2",
+      "librosa": "0.11.0",
+      "huggingface-hub": "0.36.2",
+      "numpy": "2.5.4",
+      "loralib": "0.1.2"
+    },
+    "device": "cpu",
+    "output_order": [
+      "arousal",
+      "valence",
+      "dominance"
+    ],
+    "upstream_revision": "85100e60844a3f324a139e24fb9225aa6d8e45d1"
+  },
+  "run_id": "run-90db1f2c50dd",
+  "created_at": "2026-10-25T21:23:10.569603+00:00",
+  "raw": {
+    "arousal": 0.3728758692741394,
+    "valence": 0.5845194458961487,
+    "dominance": 0.4305417239665985
+  },
+  "normalized": {
+    "arousal": 0.3728758692741394,
+    "valence": 0.5845194458961487,
+    "dominance": 0.4305417239665985
+  },
+  "outside_unit_interval": false
+}
