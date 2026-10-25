@@ -4,8 +4,8 @@ Sources and output orders are documented in docs/models.md. No adapter truncates
 speech. Whisper uses the upstream encoder and regression heads directly so that
 feature tensors follow the selected device instead of upstream's hardcoded CUDA.
 """
+
 import importlib.util
-from pathlib import Path
 from urllib.request import urlopen
 
 import numpy as np
@@ -18,6 +18,7 @@ PREPROCESSING = "mono-librosa16000-fullclip-v1"
 
 def load_audio(path):
     import librosa
+
     audio, rate = librosa.load(path, sr=16000, mono=True)
     if not audio.size or not np.isfinite(audio).all():
         raise ValueError("Audio must contain finite samples")
@@ -34,7 +35,10 @@ def load_adapter(name, repository, revision, device):
         raise ValueError("Apple MPS is not available on this machine")
     if name == "wav2vec2":
         from torch import nn
-        from transformers.models.wav2vec2.modeling_wav2vec2 import Wav2Vec2Model, Wav2Vec2PreTrainedModel
+        from transformers.models.wav2vec2.modeling_wav2vec2 import (
+            Wav2Vec2Model,
+            Wav2Vec2PreTrainedModel,
+        )
 
         class RegressionHead(nn.Module):
             def __init__(self, config):
@@ -44,7 +48,9 @@ def load_adapter(name, repository, revision, device):
                 self.out_proj = nn.Linear(config.hidden_size, config.num_labels)
 
             def forward(self, features):
-                return self.out_proj(self.dropout(torch.tanh(self.dense(self.dropout(features)))))
+                return self.out_proj(
+                    self.dropout(torch.tanh(self.dense(self.dropout(features))))
+                )
 
         class EmotionModel(Wav2Vec2PreTrainedModel):
             def __init__(self, config):
@@ -57,7 +63,11 @@ def load_adapter(name, repository, revision, device):
                 return self.classifier(self.wav2vec2(input_values)[0].mean(dim=1))
 
         processor = Wav2Vec2Processor.from_pretrained(repository, revision=revision)
-        model = EmotionModel.from_pretrained(repository, revision=revision).eval().to(device)
+        model = (
+            EmotionModel.from_pretrained(repository, revision=revision)
+            .eval()
+            .to(device)
+        )
 
         def predict(audio):
             batch = processor(audio, sampling_rate=16000, return_tensors="pt")
@@ -66,8 +76,16 @@ def load_adapter(name, repository, revision, device):
             return result
 
     elif name == "wavlm":
-        model = AutoModelForAudioClassification.from_pretrained(
-            repository, revision=revision, code_revision=revision, trust_remote_code=True).eval().to(device)
+        model = (
+            AutoModelForAudioClassification.from_pretrained(
+                repository,
+                revision=revision,
+                code_revision=revision,
+                trust_remote_code=True,
+            )
+            .eval()
+            .to(device)
+        )
         if model.config.sampling_rate != 16000:
             raise ValueError("WavLM checkpoint expects an unsupported sample rate")
         labels = [model.config.id2label[index].lower() for index in range(3)]
@@ -76,7 +94,9 @@ def load_adapter(name, repository, revision, device):
 
         def predict(audio):
             normalized = (audio - model.config.mean) / (model.config.std + 0.000001)
-            waveform = torch.tensor(normalized, dtype=torch.float32, device=device).unsqueeze(0)
+            waveform = torch.tensor(
+                normalized, dtype=torch.float32, device=device
+            ).unsqueeze(0)
             mask = torch.ones_like(waveform)
             with torch.inference_mode():
                 result = model(waveform, mask)[0].cpu().tolist()
@@ -93,22 +113,43 @@ def load_adapter(name, repository, revision, device):
         spec = importlib.util.spec_from_file_location("vox_emotion_dim", source)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        model = module.WhisperWrapper.from_pretrained(repository, revision=revision).eval().to(device)
+        model = (
+            module.WhisperWrapper.from_pretrained(repository, revision=revision)
+            .eval()
+            .to(device)
+        )
 
         def predict(audio):
             if not 3 <= len(audio) / 16000 <= 15:
-                raise ValueError("Whisper requires a complete 3–15 second clip; audio was not truncated")
+                raise ValueError(
+                    "Whisper requires a complete 3–15 second clip; audio was not truncated"
+                )
             with torch.inference_mode():
-                features = model.feature_extractor(audio, return_tensors="pt", sampling_rate=16000,
-                                                   max_length=15 * 16000).input_features.to(device)
+                features = model.feature_extractor(
+                    audio,
+                    return_tensors="pt",
+                    sampling_rate=16000,
+                    max_length=15 * 16000,
+                ).input_features.to(device)
                 encoder = model.backbone_model.encoder
                 # Match upstream forward, including its 15-second positional embeddings.
-                encoder.embed_positions = torch.nn.Embedding.from_pretrained(model.embed_positions[:750].to(device))
+                encoder.embed_positions = torch.nn.Embedding.from_pretrained(
+                    model.embed_positions[:750].to(device)
+                )
                 hidden = encoder(features, output_hidden_states=True).hidden_states[-1]
                 projected = model.model_seq(hidden.transpose(1, 2)).transpose(1, 2)
-                length = model._get_feat_extract_output_lengths(torch.tensor([len(audio)])).item()
+                length = model._get_feat_extract_output_lengths(
+                    torch.tensor([len(audio)])
+                ).item()
                 pooled = projected[:, :length].mean(dim=1)
-                result = [head(pooled).item() for head in (model.arousal_layer, model.valence_layer, model.dominance_layer)]
+                result = [
+                    head(pooled).item()
+                    for head in (
+                        model.arousal_layer,
+                        model.valence_layer,
+                        model.dominance_layer,
+                    )
+                ]
             return result
 
     # Retain one model at a time; the closure owns its lifetime.

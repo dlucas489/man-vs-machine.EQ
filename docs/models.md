@@ -16,11 +16,11 @@ The source for the Whisper wrapper is downloaded at a fixed upstream Git revisio
 
 ## Checkpoints and adapters
 
-| Key | Public checkpoint | Publisher output order |
-| --- | --- | --- |
-| wav2vec2 | [audEERING](https://huggingface.co/audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim) | Arousal, dominance, valence |
-| wavlm | [Odyssey WavLM](https://huggingface.co/3loi/SER-Odyssey-Baseline-WavLM-Multi-Attributes) | Arousal, dominance, valence |
-| whisper | [Whisper dimensional emotion](https://huggingface.co/tiantiaf/whisper-large-v3-msp-podcast-emotion-dim) | Arousal, valence, dominance |
+| Key      | Public checkpoint                                                                                       | Publisher output order      |
+| -------- | ------------------------------------------------------------------------------------------------------- | --------------------------- |
+| wav2vec2 | [audEERING](https://huggingface.co/audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim)               | Arousal, dominance, valence |
+| wavlm    | [Odyssey WavLM](https://huggingface.co/3loi/SER-Odyssey-Baseline-WavLM-Multi-Attributes)                | Arousal, dominance, valence |
+| whisper  | [Whisper dimensional emotion](https://huggingface.co/tiantiaf/whisper-large-v3-msp-podcast-emotion-dim) | Arousal, valence, dominance |
 
 `backend/app/adapters.py` follows the publishers' preprocessing and heads. All inputs are resampled to mono 16 kHz with librosa. Wav2vec2 uses its processor; WavLM applies its config mean/std and attention mask. Whisper uses the [upstream wrapper](https://github.com/tiantiaf0627/vox-profile-release/blob/85100e60844a3f324a139e24fb9225aa6d8e45d1/src/model/emotion/whisper_emotion_dim.py), with encoder/head execution written explicitly to put feature tensors and positional embeddings on the selected device instead of hardcoded CUDA. Check this path on your eventual compute machine before study collection.
 

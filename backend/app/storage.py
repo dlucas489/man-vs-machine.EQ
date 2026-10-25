@@ -3,6 +3,7 @@
 JSON is authoritative. Each replacement is atomic; the index is rebuilt at startup.
 Run one API process and collect participant data on one designated machine.
 """
+
 import json
 import re
 import sqlite3
@@ -38,7 +39,9 @@ class Store:
         RUNTIME.mkdir(parents=True, exist_ok=True)
         self.database = RUNTIME / "study.sqlite3"
         with self.connect() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS records (category TEXT, id TEXT, payload TEXT, PRIMARY KEY(category, id))")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS records (category TEXT, id TEXT, payload TEXT, PRIMARY KEY(category, id))"
+            )
         for directory in CATEGORIES.values():
             (DATA / directory).mkdir(parents=True, exist_ok=True)
 
@@ -58,13 +61,19 @@ class Store:
                     value = json.loads(path.read_text())
                     if value["id"] != path.stem:
                         raise ValueError(f"Record ID does not match filename: {path}")
-                    db.execute("INSERT INTO records VALUES (?, ?, ?)", (category, value["id"], json.dumps(value)))
+                    db.execute(
+                        "INSERT INTO records VALUES (?, ?, ?)",
+                        (category, value["id"], json.dumps(value)),
+                    )
 
     def save(self, category, value):
         with self.lock:
             atomic_json(self.path(category, value["id"]), value)
             with self.connect() as db:
-                db.execute("INSERT OR REPLACE INTO records VALUES (?, ?, ?)", (category, value["id"], json.dumps(value)))
+                db.execute(
+                    "INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
+                    (category, value["id"], json.dumps(value)),
+                )
         return value
 
     def get(self, category, record_id):
@@ -76,14 +85,20 @@ class Store:
 
     def list(self, category):
         with self.connect() as db:
-            rows = db.execute("SELECT payload FROM records WHERE category = ? ORDER BY id", (category,)).fetchall()
+            rows = db.execute(
+                "SELECT payload FROM records WHERE category = ? ORDER BY id",
+                (category,),
+            ).fetchall()
         return [json.loads(row[0]) for row in rows]
 
     def delete(self, category, record_id):
         with self.lock:
             self.path(category, record_id).unlink(missing_ok=True)
             with self.connect() as db:
-                db.execute("DELETE FROM records WHERE category = ? AND id = ?", (category, record_id))
+                db.execute(
+                    "DELETE FROM records WHERE category = ? AND id = ?",
+                    (category, record_id),
+                )
 
 
 store = Store()

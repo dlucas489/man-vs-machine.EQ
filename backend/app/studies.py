@@ -1,16 +1,23 @@
 """Immutable protocols, assigned orders, playback state, and participant ratings."""
+
 import math
 import random
 from datetime import datetime, timezone
 
-from .catalog import pack_detail
 from .schemas import normalize
 from .storage import identifier, store, timestamp
 
 
 def create_experiment(request):
     store.get("packs", request.pack_id)
-    return store.save("experiments", {"id": identifier("experiment"), "created_at": timestamp(), **request.model_dump()})
+    return store.save(
+        "experiments",
+        {
+            "id": identifier("experiment"),
+            "created_at": timestamp(),
+            **request.model_dump(),
+        },
+    )
 
 
 def create_session(request):
@@ -19,8 +26,15 @@ def create_session(request):
     order = [item["clip_id"] for item in pack["items"]]
     if experiment["order"] == "random":
         random.SystemRandom().shuffle(order)
-    session = {"id": identifier("session"), "created_at": timestamp(), **request.model_dump(),
-               "order": order, "position": 0, "playback": {}, "completed_at": None}
+    session = {
+        "id": identifier("session"),
+        "created_at": timestamp(),
+        **request.model_dump(),
+        "order": order,
+        "position": 0,
+        "playback": {},
+        "completed_at": None,
+    }
     store.save("sessions", session)
     return session_view(session["id"])
 
@@ -35,8 +49,10 @@ def session_view(session_id):
         playback = session["playback"].get(str(position), {"plays": 0, "ended": False})
         clip = {"id": asset["id"], "duration": asset["duration"], "playback": playback}
     # References and predictions are deliberately absent from participant responses.
-    return {key: session[key] for key in ("id", "participant", "sandbox", "position", "completed_at")} | {
-        "total": len(session["order"]), "experiment": experiment, "clip": clip}
+    return {
+        key: session[key]
+        for key in ("id", "participant", "sandbox", "position", "completed_at")
+    } | {"total": len(session["order"]), "experiment": experiment, "clip": clip}
 
 
 def current_trial(session_id, position):
@@ -53,7 +69,11 @@ def start_playback(session_id, position):
         playback = session["playback"].get(key, {"plays": 0, "ended": False})
         if playback["plays"] >= experiment["max_plays"]:
             raise ValueError("The playback limit has been reached")
-        session["playback"][key] = {"plays": playback["plays"] + 1, "started_at": timestamp(), "ended": False}
+        session["playback"][key] = {
+            "plays": playback["plays"] + 1,
+            "started_at": timestamp(),
+            "ended": False,
+        }
         store.save("sessions", session)
     return session_view(session_id)
 
@@ -65,7 +85,9 @@ def finish_playback(session_id, position):
         if not playback:
             raise ValueError("Start playback first")
         clip = store.get("clips", session["order"][position])
-        elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(playback["started_at"])).total_seconds()
+        elapsed = (
+            datetime.now(timezone.utc) - datetime.fromisoformat(playback["started_at"])
+        ).total_seconds()
         if elapsed < max(0, clip["duration"] - 0.5):
             raise ValueError("Listen to the complete clip before rating")
         playback["ended"] = True
@@ -96,14 +118,27 @@ def submit_rating(session_id, request):
         raw = request.values.model_dump()
         normalized = normalize(raw, experiment["scale"])
         for value in raw.values():
-            steps = (value - experiment["scale"]["minimum"]) / experiment["scale"]["step"]
+            steps = (value - experiment["scale"]["minimum"]) / experiment["scale"][
+                "step"
+            ]
             if not math.isclose(steps, round(steps), abs_tol=1e-7):
                 raise ValueError("Choose one of the configured scale values")
-        store.save("participants", {"id": rating_id, "session_id": session_id,
-                   "experiment_id": experiment["id"], "participant": session["participant"],
-                   "sandbox": session["sandbox"], "clip_id": session["order"][request.position],
-                   "position": request.position, "raw": raw, "normalized": normalized,
-                   "scale": experiment["scale"], "created_at": timestamp()})
+        store.save(
+            "participants",
+            {
+                "id": rating_id,
+                "session_id": session_id,
+                "experiment_id": experiment["id"],
+                "participant": session["participant"],
+                "sandbox": session["sandbox"],
+                "clip_id": session["order"][request.position],
+                "position": request.position,
+                "raw": raw,
+                "normalized": normalized,
+                "scale": experiment["scale"],
+                "created_at": timestamp(),
+            },
+        )
         advance(session)
         return session_view(session_id)
 

@@ -1,7 +1,9 @@
 {
   "name": "man-vs-machine-eq",
   "private": true,
-  "workspaces": ["frontend"],
+  "workspaces": [
+    "frontend"
+  ],
   "scripts": {
     "app": "node scripts/app.mjs",
     "build": "npm run build --workspace frontend"

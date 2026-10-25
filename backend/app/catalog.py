@@ -2,6 +2,7 @@
 
 Only the selected archive members are read; archives are never extracted to disk.
 """
+
 import csv
 import hashlib
 import io
@@ -45,11 +46,17 @@ def download(url, destination):
 
 def pack_detail(pack_id):
     pack = store.get("packs", pack_id)
-    return {**pack, "clips": [
-        {**store.get("clips", item["clip_id"]), "source_id": item["source_id"],
-         "reference": store.get("reference", item["reference_id"])}
-        for item in pack["items"]
-    ]}
+    return {
+        **pack,
+        "clips": [
+            {
+                **store.get("clips", item["clip_id"]),
+                "source_id": item["source_id"],
+                "reference": store.get("reference", item["reference_id"]),
+            }
+            for item in pack["items"]
+        ],
+    }
 
 
 def import_pack(request: PackImport):
@@ -58,7 +65,9 @@ def import_pack(request: PackImport):
     rows = list(csv.DictReader(io.StringIO(request.csv.lstrip("\ufeff"))))
     required = {"clip_id", "path", "valence", "arousal", "dominance"}
     if not rows or not required.issubset(rows[0]):
-        raise ValueError("CSV needs clip_id,path,valence,arousal,dominance columns and at least one row")
+        raise ValueError(
+            "CSV needs clip_id,path,valence,arousal,dominance columns and at least one row"
+        )
     if len(rows) > 500:
         raise ValueError("Select at most 500 clips per pack")
     if len({row["clip_id"] for row in rows}) != len(rows):
@@ -67,9 +76,20 @@ def import_pack(request: PackImport):
     prepared = []
     for row in rows:
         relative = PurePosixPath(row["path"])
-        if not row["clip_id"].strip() or not row["path"].strip() or relative.is_absolute() or ".." in relative.parts or "\\" in row["path"]:
-            raise ValueError("Use nonempty clip IDs and relative audio paths without parent traversal")
-        raw = {dimension: float(row[dimension]) for dimension in ("valence", "arousal", "dominance")}
+        if (
+            not row["clip_id"].strip()
+            or not row["path"].strip()
+            or relative.is_absolute()
+            or ".." in relative.parts
+            or "\\" in row["path"]
+        ):
+            raise ValueError(
+                "Use nonempty clip IDs and relative audio paths without parent traversal"
+            )
+        raw = {
+            dimension: float(row[dimension])
+            for dimension in ("valence", "arousal", "dominance")
+        }
         prepared.append((row, raw, normalize(raw, scale)))
     created = timestamp()
     records = []
@@ -86,7 +106,9 @@ def import_pack(request: PackImport):
                 names = archive.namelist()
             else:
                 archive = stack.enter_context(tarfile.open(archive_path, "r:*"))
-                names = [member.name for member in archive.getmembers() if member.isfile()]
+                names = [
+                    member.name for member in archive.getmembers() if member.isfile()
+                ]
             archive_names = names
             for name in names:
                 members.setdefault(PurePosixPath(name).name, []).append(name)
@@ -94,7 +116,11 @@ def import_pack(request: PackImport):
             staged = directory / f"clip-{index}"
             relative = row["path"]
             if archive:
-                names = [relative] if relative in archive_names else members.get(PurePosixPath(relative).name, [])
+                names = (
+                    [relative]
+                    if relative in archive_names
+                    else members.get(PurePosixPath(relative).name, [])
+                )
                 if len(names) != 1:
                     raise ValueError(f"Archive needs exactly one match for {relative}")
                 if isinstance(archive, zipfile.ZipFile):
@@ -109,7 +135,10 @@ def import_pack(request: PackImport):
                 with source, staged.open("wb") as output:
                     shutil.copyfileobj(source, output)
             elif urlsplit(request.source_root).scheme in ("http", "https"):
-                download(request.source_root.rstrip("/") + "/" + quote(relative, safe="/"), staged)
+                download(
+                    request.source_root.rstrip("/") + "/" + quote(relative, safe="/"),
+                    staged,
+                )
             else:
                 folder = Path(request.source_root).expanduser().resolve()
                 source = (folder / relative).resolve()
@@ -128,29 +157,55 @@ def import_pack(request: PackImport):
                 raise ValueError("Use WAV, FLAC, OGG, or MP3 audio")
             target = DATA / "audio" / "files" / f"{digest}{suffix}"
             target.parent.mkdir(parents=True, exist_ok=True)
-            clip = {"id": clip_id, "sha256": digest, "file": target.relative_to(DATA).as_posix(),
-                    "duration": info.duration, "sample_rate": info.samplerate, "channels": info.channels}
+            clip = {
+                "id": clip_id,
+                "sha256": digest,
+                "file": target.relative_to(DATA).as_posix(),
+                "duration": info.duration,
+                "sample_rate": info.samplerate,
+                "channels": info.channels,
+            }
             # Reuse the exact stored asset and metadata when another pack includes it.
             try:
                 clip = store.get("clips", clip_id)
             except KeyError:
                 pass
-            reference = {"id": identifier("reference"), "clip_id": clip_id, "raw": raw,
-                         "normalized": normalized, "scale": scale, "dataset": request.dataset,
-                         "source_id": row["clip_id"], "created_at": created}
+            reference = {
+                "id": identifier("reference"),
+                "clip_id": clip_id,
+                "raw": raw,
+                "normalized": normalized,
+                "scale": scale,
+                "dataset": request.dataset,
+                "source_id": row["clip_id"],
+                "created_at": created,
+            }
             records.append((clip, reference, row["clip_id"]))
             if not target.exists():
                 shutil.copyfile(staged, target)
     if len({clip["id"] for clip, _, _ in records}) != len(records):
-        raise ValueError("A pack cannot contain duplicate audio, even under different names")
+        raise ValueError(
+            "A pack cannot contain duplicate audio, even under different names"
+        )
     for clip, reference, _ in records:
         store.save("clips", clip)
         store.save("reference", reference)
-    pack = {"id": identifier("pack"), "name": request.name, "dataset": request.dataset,
-            "notes": request.notes, "created_at": created,
-            "source": public_source(request.archive_url or request.source_root),
-            "items": [{"clip_id": clip["id"], "reference_id": reference["id"], "source_id": source_id}
-                      for clip, reference, source_id in records]}
+    pack = {
+        "id": identifier("pack"),
+        "name": request.name,
+        "dataset": request.dataset,
+        "notes": request.notes,
+        "created_at": created,
+        "source": public_source(request.archive_url or request.source_root),
+        "items": [
+            {
+                "clip_id": clip["id"],
+                "reference_id": reference["id"],
+                "source_id": source_id,
+            }
+            for clip, reference, source_id in records
+        ],
+    }
     return store.save("packs", pack)
 
 
@@ -160,8 +215,16 @@ def select_pack(request):
     available = {item["clip_id"] for item in parent["items"]}
     if not chosen.issubset(available) or len(chosen) != len(request.clip_ids):
         raise ValueError("Choose unique clips from the parent pack")
-    return store.save("packs", {"id": identifier("pack"), "name": request.name,
-                      "dataset": parent["dataset"], "notes": request.notes,
-                      "created_at": timestamp(), "parent_pack_id": parent["id"],
-                      "source": parent["source"],
-                      "items": [item for item in parent["items"] if item["clip_id"] in chosen]})
+    return store.save(
+        "packs",
+        {
+            "id": identifier("pack"),
+            "name": request.name,
+            "dataset": parent["dataset"],
+            "notes": request.notes,
+            "created_at": timestamp(),
+            "parent_pack_id": parent["id"],
+            "source": parent["source"],
+            "items": [item for item in parent["items"] if item["clip_id"] in chosen],
+        },
+    )

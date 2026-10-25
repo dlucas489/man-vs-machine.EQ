@@ -1,4 +1,5 @@
 """Project paths; STUDY_DATA_DIR allows a separate collection workspace."""
+
 import os
 from pathlib import Path
 

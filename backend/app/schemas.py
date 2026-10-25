@@ -1,4 +1,5 @@
 """Input shapes shared by the API and experiment services."""
+
 import math
 from typing import Literal
 
@@ -19,8 +20,12 @@ class Scale(Input):
         if self.maximum <= self.minimum:
             raise ValueError("Scale maximum must exceed minimum")
         intervals = (self.maximum - self.minimum) / self.step
-        if intervals > 100 or not math.isclose(intervals, round(intervals), abs_tol=1e-7):
-            raise ValueError("Choose a step that divides the scale into at most 100 intervals")
+        if intervals > 100 or not math.isclose(
+            intervals, round(intervals), abs_tol=1e-7
+        ):
+            raise ValueError(
+                "Choose a step that divides the scale into at most 100 intervals"
+            )
         return self
 
 
@@ -72,7 +77,9 @@ class RatingInput(TrialInput):
 
 class RunInput(Input):
     pack_id: str
-    models: list[Literal["wav2vec2", "wavlm", "whisper"]] = Field(default_factory=lambda: ["wav2vec2", "wavlm", "whisper"], min_length=1)
+    models: list[Literal["wav2vec2", "wavlm", "whisper"]] = Field(
+        default_factory=lambda: ["wav2vec2", "wavlm", "whisper"], min_length=1
+    )
     device: Literal["cpu", "cuda", "mps"] = "cpu"
 
 
