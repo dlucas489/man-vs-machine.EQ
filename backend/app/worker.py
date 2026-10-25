@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 
 from . import adapters
@@ -19,6 +20,11 @@ def run_batch(run_id):
     import torch
 
     run = store.get("runs", run_id)
+    for _ in range(100):
+        if run.get("pid"):
+            break
+        time.sleep(0.05)
+        run = store.get("runs", run_id)
     run.update(status="running", started_at=timestamp(), pid=os.getpid())
     store.save("runs", run)
     pack = store.get("packs", run["pack_id"])

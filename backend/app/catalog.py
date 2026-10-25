@@ -53,6 +53,8 @@ def pack_detail(pack_id):
 
 
 def import_pack(request: PackImport):
+    if not request.source_root.strip() and not request.archive_url.strip():
+        raise ValueError("Supply an audio folder, base URL, or archive URL")
     rows = list(csv.DictReader(io.StringIO(request.csv.lstrip("\ufeff"))))
     required = {"clip_id", "path", "valence", "arousal", "dominance"}
     if not rows or not required.issubset(rows[0]):
@@ -150,3 +152,16 @@ def import_pack(request: PackImport):
             "items": [{"clip_id": clip["id"], "reference_id": reference["id"], "source_id": source_id}
                       for clip, reference, source_id in records]}
     return store.save("packs", pack)
+
+
+def select_pack(request):
+    parent = store.get("packs", request.parent_pack_id)
+    chosen = set(request.clip_ids)
+    available = {item["clip_id"] for item in parent["items"]}
+    if not chosen.issubset(available) or len(chosen) != len(request.clip_ids):
+        raise ValueError("Choose unique clips from the parent pack")
+    return store.save("packs", {"id": identifier("pack"), "name": request.name,
+                      "dataset": parent["dataset"], "notes": request.notes,
+                      "created_at": timestamp(), "parent_pack_id": parent["id"],
+                      "source": parent["source"],
+                      "items": [item for item in parent["items"] if item["clip_id"] in chosen]})

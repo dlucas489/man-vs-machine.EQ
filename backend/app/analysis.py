@@ -1,7 +1,4 @@
 """One implementation of the comparisons used by the dashboard and exports."""
-import csv
-import io
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,7 +10,7 @@ from .storage import atomic_json, identifier, store, timestamp
 DIMENSIONS = ("valence", "arousal", "dominance")
 
 
-def comparison(experiment_id, include_sandbox=False):
+def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=""):
     experiment = store.get("experiments", experiment_id)
     pack = pack_detail(experiment["pack_id"])
     references = {clip["id"]: clip for clip in pack["clips"]}
@@ -31,6 +28,9 @@ def comparison(experiment_id, include_sandbox=False):
     for prediction in predictions.values():
         rows.append(make_row(prediction, references[prediction["clip_id"]], "model",
                              prediction["fingerprint"], prediction["model"], False))
+    available_raters = list({row["rater"]: {key: row[key] for key in ("kind", "rater", "label")} for row in rows}.values())
+    rows = [row for row in rows if (not kind or row["kind"] == kind)
+            and (not rater or row["rater"] == rater) and (not clip_id or row["clip_id"] == clip_id)]
     metrics = []
     frame = pd.DataFrame(rows)
     if not frame.empty:
@@ -42,10 +42,11 @@ def comparison(experiment_id, include_sandbox=False):
                 denominator = observed.var() + reference.var() + (observed.mean() - reference.mean()) ** 2
                 ccc = float(2 * covariance / denominator) if len(group) >= 2 and denominator > 0 else None
                 metrics.append({"kind": kind, "rater": rater, "label": label, "dimension": dimension,
-                                "n": len(group), "expected": len(references),
+                                "n": len(group), "expected": 1 if clip_id else len(references),
                                 "mae": float(np.abs(observed - reference).mean()), "ccc": ccc})
     return {"experiment": experiment, "pack": pack, "rows": rows, "metrics": metrics,
-            "include_sandbox": include_sandbox}
+            "include_sandbox": include_sandbox, "available_raters": available_raters,
+            "filters": {"kind": kind, "rater": rater, "clip_id": clip_id}}
 
 
 def make_row(record, clip, kind, rater, label, sandbox):
@@ -57,12 +58,12 @@ def make_row(record, clip, kind, rater, label, sandbox):
             **{f"raw_{key}": value for key, value in record["raw"].items()}}
 
 
-def export_analysis(experiment_id, include_sandbox=False):
+def export_analysis(experiment_id, include_sandbox=False, kind="", rater="", clip_id=""):
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt
 
-    result = comparison(experiment_id, include_sandbox)
+    result = comparison(experiment_id, include_sandbox, kind, rater, clip_id)
     export_id = identifier("export")
     directory = DATA / "experiments" / "exports" / experiment_id / export_id
     directory.mkdir(parents=True)

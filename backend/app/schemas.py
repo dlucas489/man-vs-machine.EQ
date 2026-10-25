@@ -74,3 +74,10 @@ class RunInput(Input):
     pack_id: str
     models: list[Literal["wav2vec2", "wavlm", "whisper"]] = Field(default_factory=lambda: ["wav2vec2", "wavlm", "whisper"], min_length=1)
     device: Literal["cpu", "cuda", "mps"] = "cpu"
+
+
+class PackSelection(Input):
+    name: str = Field(min_length=1, max_length=100)
+    parent_pack_id: str
+    clip_ids: list[str] = Field(min_length=1)
+    notes: str = ""

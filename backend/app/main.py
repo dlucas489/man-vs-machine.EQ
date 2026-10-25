@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import analysis, catalog, inference, studies
 from .config import DATA
-from .schemas import ExperimentInput, PackImport, RatingInput, RunInput, SessionInput, TrialInput
+from .schemas import ExperimentInput, PackImport, PackSelection, RatingInput, RunInput, SessionInput, TrialInput
 from .storage import identifier, store
 
 
@@ -51,6 +51,11 @@ def import_pack(request: PackImport):
         raise
     except Exception as error:
         raise ValueError(f"Import failed ({type(error).__name__}). Check the source, access, and CSV paths. No pack was published.") from error
+
+
+@app.post("/api/packs/selection")
+def select_pack(request: PackSelection):
+    return catalog.select_pack(request)
 
 
 @app.get("/api/packs/{pack_id}")
@@ -100,13 +105,13 @@ def audio(clip_id: str):
 
 
 @app.get("/api/analysis/{experiment_id}")
-def comparisons(experiment_id: str, include_sandbox: bool = False):
-    return analysis.comparison(experiment_id, include_sandbox)
+def comparisons(experiment_id: str, include_sandbox: bool = False, kind: str = "", rater: str = "", clip_id: str = ""):
+    return analysis.comparison(experiment_id, include_sandbox, kind, rater, clip_id)
 
 
 @app.post("/api/analysis/{experiment_id}/export")
-def export(experiment_id: str, include_sandbox: bool = False):
-    return analysis.export_analysis(experiment_id, include_sandbox)
+def export(experiment_id: str, include_sandbox: bool = False, kind: str = "", rater: str = "", clip_id: str = ""):
+    return analysis.export_analysis(experiment_id, include_sandbox, kind, rater, clip_id)
 
 
 @app.post("/api/runs")
