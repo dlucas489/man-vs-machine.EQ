@@ -2,11 +2,13 @@
 
 ## Installation and operation
 
-The normal application install excludes heavyweight inference dependencies. In the same activated Python environment, install them when needed:
+The normal application install excludes heavyweight inference dependencies. From the project root, install them into the project environment when needed:
 
 ```sh
-python -m pip install -e ".[models]"
+.venv/bin/python -m pip install -e ".[models]"
 ```
+
+On Windows, use `.venv\Scripts\python.exe` instead of `.venv/bin/python`. No environment activation is necessary.
 
 Refresh the workspace, open **Model predictions**, choose an Audio Pack and device, and collect the selected outputs. The first run downloads weights from Hugging Face. No model weights are bundled in this repository. Run one batch at a time. Closing the participant browser does not stop inference.
 
@@ -33,7 +35,7 @@ A run records the resolved checkpoint commit, upstream wrapper revision where ap
 Install this project and its optional dependencies on the university machine or Colab, copy the permitted pack audio/manifests and references, and start a batch from the same interface, or run the already-created batch directly:
 
 ```sh
-python -m app.worker RUN_ID
+.venv/bin/python -m app.worker RUN_ID
 ```
 
 Do not run the same batch ID concurrently. Copy the resulting `data/ratings/models/` records back into the collection workspace before restarting its app. Audio checksums and configuration fingerprints make the results portable.

@@ -4,18 +4,18 @@ A local research app comparing three speech emotion models and participant ratin
 
 ## Setup
 
-Use Python 3.11 or 3.12 and Node.js 22 or newer.
+Use Node.js 22 or newer, plus either uv or a Python installation with pip (the system Python on macOS is sufficient to bootstrap).
 
 ```sh
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
 npm install
 npm run app
 ```
 
+`npm install` installs the frontend dependencies, creates `.venv`, and installs the Python application dependencies. Setup obtains Python 3.12 through uv if needed; uv itself is installed inside `.runtime/bootstrap/` when it is not already available. It does not change your system Python or install global Python packages. The first setup needs internet access.
+
+`npm run setup` is an alias for the complete installation. `npm run app` also repairs a missing Python environment or missing frontend dependencies before starting. Existing working environments are reused, with no activation command required. `STUDY_PYTHON` can select a Python executable with pip for bootstrapping uv.
+
 Open http://127.0.0.1:5173. Both services bind to localhost. Stop both with Ctrl+C.
-On Windows, activate `.venv\Scripts\activate` instead. `STUDY_PYTHON` can select another Python executable.
 
 ## Layout
 
@@ -44,16 +44,11 @@ The frontend is organized by task: `Setup`, `Participant`, `Review`, `Models`, a
 
 ```sh
 npm run build
-python -m compileall -q backend
+.venv/bin/python -m compileall -q backend
 ```
 
 The build checks TypeScript and bundles the frontend. Interactive development runs through `npm run app`; FastAPI's endpoint reference is available at http://127.0.0.1:8000/docs. The interface is intended for supervised localhost use, with no individual researcher accounts.
 
-`requirements.lock` captures the core Python dependency versions used for this implementation. For a matching core environment, install it before the editable project:
-
-```sh
-python -m pip install -r requirements.lock
-python -m pip install -e .
-```
+Setup installs the pinned core dependency versions from `requirements.lock` and the local project in editable mode. On Windows, use `.venv\Scripts\python.exe` wherever a manual command below or in the model guide uses `.venv/bin/python`.
 
 `STUDY_DATA_DIR` and `STUDY_RUNTIME_DIR` can point to an isolated disposable workspace for manual checks. No sample emotion annotations or participant/model results are included in the repository.

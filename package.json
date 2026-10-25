@@ -6,6 +6,8 @@
   ],
   "scripts": {
     "app": "node scripts/app.mjs",
-    "build": "npm run build --workspace frontend"
+    "build": "npm run build --workspace frontend",
+    "setup": "npm install",
+    "postinstall": "node scripts/setup.mjs"
   }
 }

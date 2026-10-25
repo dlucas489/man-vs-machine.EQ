@@ -1,17 +1,13 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { ensureFrontend, ensurePython, python, root } from "./setup.mjs";
 
-process.chdir(fileURLToPath(new URL("../", import.meta.url)));
-const python =
-  process.env.STUDY_PYTHON ||
-  (process.platform === "win32"
-    ? ".venv/Scripts/python.exe"
-    : ".venv/bin/python");
-if (!existsSync(python) && !process.env.STUDY_PYTHON) {
-  console.error(
-    "Create .venv and install the Python dependencies first. See README.md.",
-  );
+process.chdir(root);
+try {
+  ensureFrontend();
+  ensurePython();
+} catch (error) {
+  console.error(`Setup failed: ${error.message}`);
   process.exit(1);
 }
 const children = [
