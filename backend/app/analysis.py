@@ -31,6 +31,11 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
     available_raters = list({row["rater"]: {key: row[key] for key in ("kind", "rater", "label")} for row in rows}.values())
     rows = [row for row in rows if (not kind or row["kind"] == kind)
             and (not rater or row["rater"] == rater) and (not clip_id or row["clip_id"] == clip_id)]
+    fingerprints = {row["rater"] for row in rows if row["kind"] == "model"}
+    model_configurations = {prediction["fingerprint"]: prediction["configuration"]
+                            for prediction in predictions.values() if prediction["fingerprint"] in fingerprints}
+    sessions = {row["rater"]: store.get("sessions", row["rater"])
+                for row in rows if row["kind"] == "participant"}
     metrics = []
     frame = pd.DataFrame(rows)
     if not frame.empty:
@@ -46,16 +51,23 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
                                 "mae": float(np.abs(observed - reference).mean()), "ccc": ccc})
     return {"experiment": experiment, "pack": pack, "rows": rows, "metrics": metrics,
             "include_sandbox": include_sandbox, "available_raters": available_raters,
-            "filters": {"kind": kind, "rater": rater, "clip_id": clip_id}}
+            "filters": {"kind": kind, "rater": rater, "clip_id": clip_id},
+            "model_configurations": model_configurations, "sessions": sessions}
 
 
 def make_row(record, clip, kind, rater, label, sandbox):
     values = record["normalized"]
     reference = clip["reference"]["normalized"]
     return {"kind": kind, "rater": rater, "label": label, "sandbox": sandbox,
-            "record_id": record["id"], "clip_id": clip["id"], "source_id": clip["source_id"],
+            "record_id": record["id"], "run_id": record.get("run_id"),
+            "outside_unit_interval": record.get("outside_unit_interval", False), "clip_id": clip["id"], "source_id": clip["source_id"],
             **values, **{f"reference_{key}": value for key, value in reference.items()},
-            **{f"raw_{key}": value for key, value in record["raw"].items()}}
+            **{f"raw_{key}": value for key, value in record["raw"].items()},
+            **{f"reference_raw_{key}": value for key, value in clip["reference"]["raw"].items()},
+            "raw_scale_minimum": record.get("scale", {"minimum": 0})["minimum"],
+            "raw_scale_maximum": record.get("scale", {"maximum": 1})["maximum"],
+            "reference_scale_minimum": clip["reference"]["scale"]["minimum"],
+            "reference_scale_maximum": clip["reference"]["scale"]["maximum"]}
 
 
 def export_analysis(experiment_id, include_sandbox=False, kind="", rater="", clip_id=""):
