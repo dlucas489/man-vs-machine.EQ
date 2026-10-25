@@ -1,0 +1,76 @@
+"""Input shapes shared by the API and experiment services."""
+import math
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Scale(Input):
+    minimum: float = 1
+    maximum: float = 7
+    step: float = Field(default=1, gt=0)
+
+    @model_validator(mode="after")
+    def valid_range(self):
+        if self.maximum <= self.minimum:
+            raise ValueError("Scale maximum must exceed minimum")
+        intervals = (self.maximum - self.minimum) / self.step
+        if intervals > 100 or not math.isclose(intervals, round(intervals), abs_tol=1e-7):
+            raise ValueError("Choose a step that divides the scale into at most 100 intervals")
+        return self
+
+
+class VAD(Input):
+    valence: float
+    arousal: float
+    dominance: float
+
+
+def normalize(values, scale):
+    low, high = scale["minimum"], scale["maximum"]
+    if any(not math.isfinite(v) or not low <= v <= high for v in values.values()):
+        raise ValueError(f"Ratings must be between {low} and {high}")
+    return {key: (value - low) / (high - low) for key, value in values.items()}
+
+
+class PackImport(Input):
+    name: str = Field(min_length=1, max_length=100)
+    dataset: str = Field(min_length=1, max_length=200)
+    source_root: str = ""
+    archive_url: str = ""
+    csv: str = Field(min_length=1)
+    reference_scale: Scale = Field(default_factory=Scale)
+    notes: str = ""
+
+
+class ExperimentInput(Input):
+    name: str = Field(min_length=1, max_length=100)
+    pack_id: str
+    instructions: str = "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue."
+    scale: Scale = Field(default_factory=Scale)
+    order: Literal["random", "fixed"] = "random"
+    max_plays: int = Field(default=1, ge=1, le=10)
+
+
+class SessionInput(Input):
+    experiment_id: str
+    participant: str = Field(min_length=1, max_length=80)
+    sandbox: bool = False
+
+
+class TrialInput(Input):
+    position: int = Field(ge=0)
+
+
+class RatingInput(TrialInput):
+    values: VAD
+
+
+class RunInput(Input):
+    pack_id: str
+    models: list[Literal["wav2vec2", "wavlm", "whisper"]] = Field(default_factory=lambda: ["wav2vec2", "wavlm", "whisper"], min_length=1)
+    device: Literal["cpu", "cuda", "mps"] = "cpu"

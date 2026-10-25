@@ -1,0 +1,87 @@
+"""One implementation of the comparisons used by the dashboard and exports."""
+import csv
+import io
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .catalog import pack_detail
+from .config import DATA
+from .storage import atomic_json, identifier, store, timestamp
+
+DIMENSIONS = ("valence", "arousal", "dominance")
+
+
+def comparison(experiment_id, include_sandbox=False):
+    experiment = store.get("experiments", experiment_id)
+    pack = pack_detail(experiment["pack_id"])
+    references = {clip["id"]: clip for clip in pack["clips"]}
+    rows = []
+    ratings = [rating for rating in store.list("participants")
+               if rating["experiment_id"] == experiment_id and (include_sandbox or not rating["sandbox"])]
+    for rating in ratings:
+        rows.append(make_row(rating, references[rating["clip_id"]], "participant",
+                             rating["session_id"], rating["participant"], rating["sandbox"]))
+    # Identical cached predictions count once per model configuration and clip.
+    predictions = {}
+    for prediction in store.list("predictions"):
+        if prediction["clip_id"] in references:
+            predictions[prediction["id"]] = prediction
+    for prediction in predictions.values():
+        rows.append(make_row(prediction, references[prediction["clip_id"]], "model",
+                             prediction["fingerprint"], prediction["model"], False))
+    metrics = []
+    frame = pd.DataFrame(rows)
+    if not frame.empty:
+        for (kind, rater, label), group in frame.groupby(["kind", "rater", "label"], sort=True):
+            for dimension in DIMENSIONS:
+                observed = group[dimension].to_numpy(dtype=float)
+                reference = group[f"reference_{dimension}"].to_numpy(dtype=float)
+                covariance = np.mean((observed - observed.mean()) * (reference - reference.mean()))
+                denominator = observed.var() + reference.var() + (observed.mean() - reference.mean()) ** 2
+                ccc = float(2 * covariance / denominator) if len(group) >= 2 and denominator > 0 else None
+                metrics.append({"kind": kind, "rater": rater, "label": label, "dimension": dimension,
+                                "n": len(group), "expected": len(references),
+                                "mae": float(np.abs(observed - reference).mean()), "ccc": ccc})
+    return {"experiment": experiment, "pack": pack, "rows": rows, "metrics": metrics,
+            "include_sandbox": include_sandbox}
+
+
+def make_row(record, clip, kind, rater, label, sandbox):
+    values = record["normalized"]
+    reference = clip["reference"]["normalized"]
+    return {"kind": kind, "rater": rater, "label": label, "sandbox": sandbox,
+            "record_id": record["id"], "clip_id": clip["id"], "source_id": clip["source_id"],
+            **values, **{f"reference_{key}": value for key, value in reference.items()},
+            **{f"raw_{key}": value for key, value in record["raw"].items()}}
+
+
+def export_analysis(experiment_id, include_sandbox=False):
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    result = comparison(experiment_id, include_sandbox)
+    export_id = identifier("export")
+    directory = DATA / "experiments" / "exports" / experiment_id / export_id
+    directory.mkdir(parents=True)
+    frame = pd.DataFrame(result["rows"])
+    frame.to_csv(directory / "ratings.csv", index=False)
+    pd.DataFrame(result["metrics"]).to_csv(directory / "metrics.csv", index=False)
+    atomic_json(directory / "analysis.json", {**result, "created_at": timestamp()})
+    fig, axes = plt.subplots(1, 3, figsize=(12, 4), layout="constrained")
+    for axis, dimension in zip(axes, DIMENSIONS):
+        if not frame.empty:
+            for (label, rater), group in frame.groupby(["label", "rater"]):
+                axis.scatter(group[f"reference_{dimension}"], group[dimension], label=f"{label} ({rater[-6:]})", alpha=.65, s=22)
+        axis.plot([0, 1], [0, 1], color="black", linewidth=.8, linestyle="--")
+        axis.set(title=dimension.title(), xlabel="Reference (normalized)", ylabel="Rating (normalized)")
+        axis.set_aspect("equal", adjustable="datalim")
+    handles, labels = axes[0].get_legend_handles_labels()
+    if handles:
+        fig.legend(handles, labels, loc="outside lower center", ncol=3, fontsize=7)
+    fig.savefig(directory / "comparison.png", dpi=180)
+    fig.savefig(directory / "comparison.pdf")
+    plt.close(fig)
+    return {"files": [path.relative_to(DATA).as_posix() for path in sorted(directory.iterdir())]}
