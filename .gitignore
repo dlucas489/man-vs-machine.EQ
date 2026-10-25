@@ -1,0 +1,9 @@
+node_modules/
+.venv/
+.runtime/
+__pycache__/
+*.py[cod]
+*.egg-info/
+frontend/dist/
+.DS_Store
+.env
