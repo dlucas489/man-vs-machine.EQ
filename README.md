@@ -51,4 +51,4 @@ The build checks TypeScript and bundles the frontend. Interactive development ru
 
 Setup installs the pinned core dependency versions from `requirements.lock` and the local project in editable mode. On Windows, use `.venv\Scripts\python.exe` wherever a manual command below or in the model guide uses `.venv/bin/python`.
 
-`STUDY_DATA_DIR` and `STUDY_RUNTIME_DIR` can point to an isolated disposable workspace for manual checks. No sample emotion annotations or participant/model results are included in the repository.
+`STUDY_DATA_DIR` and `STUDY_RUNTIME_DIR` can point to an isolated disposable workspace for manual checks. A separate [ten-clip demo Audio Pack](data/audio/DEMO.md) is included with illustrative reference ratings. These values are placeholders for trying the workflow, not validated emotion annotations or research results.

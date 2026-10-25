@@ -1,0 +1,25 @@
+{
+  "id": "reference-071a102e9e22",
+  "clip_id": "clip-662d77f12266740ea1ff9105",
+  "raw": {
+    "valence": 3.0,
+    "arousal": 2.0,
+    "dominance": 3.0
+  },
+  "normalized": {
+    "valence": 0.3333333333333333,
+    "arousal": 0.16666666666666666,
+    "dominance": 0.3333333333333333
+  },
+  "scale": {
+    "minimum": 1,
+    "maximum": 7,
+    "step": 1
+  },
+  "dataset": "LibriSpeech dev-clean \u00b7 DEMO ONLY",
+  "source_id": "2277-149896-0026",
+  "created_at": "2026-10-25T21:04:16.515783+00:00",
+  "demo": true,
+  "annotation_kind": "illustrative_demo",
+  "annotation_source": "Arbitrary example VAD triplet for functional demonstration; not a validated emotional label."
+}

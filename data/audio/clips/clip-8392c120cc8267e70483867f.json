@@ -1,0 +1,17 @@
+{
+  "id": "clip-8392c120cc8267e70483867f",
+  "sha256": "8392c120cc8267e70483867fff042e6c3eff389189af6e406815333fb14f4341",
+  "file": "audio/files/8392c120cc8267e70483867fff042e6c3eff389189af6e406815333fb14f4341.wav",
+  "duration": 4.97,
+  "sample_rate": 16000,
+  "channels": 1,
+  "provenance": {
+    "dataset": "LibriSpeech dev-clean",
+    "source_url": "https://www.openslr.org/resources/12/dev-clean.tar.gz",
+    "archive_member": "LibriSpeech/dev-clean/2277/149896/2277-149896-0006.flac",
+    "source_id": "2277-149896-0006",
+    "transcript": "",
+    "license": "CC BY 4.0",
+    "transformation": "Decoded complete FLAC to mono 16 kHz PCM16 WAV; no segmentation or truncation."
+  }
+}

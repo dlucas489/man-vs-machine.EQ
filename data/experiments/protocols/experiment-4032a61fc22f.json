@@ -1,0 +1,15 @@
+{
+  "id": "experiment-4032a61fc22f",
+  "created_at": "2026-10-25T21:04:16.619008+00:00",
+  "name": "Demo Experiment 1 \u2014 sandbox",
+  "pack_id": "pack-101c095ce07c",
+  "instructions": "DEMO SESSION \u2014 these clips have illustrative reference ratings only. Listen to the complete clip once, then rate the emotion expressed by the speaker on all three scales. Submit to continue.",
+  "scale": {
+    "minimum": 1.0,
+    "maximum": 7.0,
+    "step": 1.0
+  },
+  "order": "random",
+  "max_plays": 1,
+  "demo": true
+}
