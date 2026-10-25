@@ -10,7 +10,7 @@ if (!existsSync(python) && !process.env.STUDY_PYTHON) {
 }
 const children = [
   spawn(python, ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000'], { stdio: 'inherit' }),
-  spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'dev', '--workspace', 'frontend'], { stdio: 'inherit' }),
+  spawn(process.execPath, [fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url)), '--host', '127.0.0.1'], { cwd: 'frontend', stdio: 'inherit' }),
 ];
 let stopping = false;
 function stop(code = 0) {

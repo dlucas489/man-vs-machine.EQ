@@ -69,7 +69,7 @@ export function Participant({ sessionId }: { sessionId: string }) {
     <section className="playback" aria-label="Listen to the audio">
       <audio key={clip.id} ref={audio} src={`/api/audio/${clip.id}`} preload="auto" onEnded={ended} onTimeUpdate={() => setElapsed(audio.current?.currentTime || 0)}
         onError={() => setError('Audio could not be loaded. Ask the researcher to check the audio file.')} />
-      <button type="button" onClick={play} disabled={busy || playing || !canPlay}>{playing ? 'Playing…' : ready ? 'Play again' : 'Listen to clip'}</button>
+      <button type="button" onClick={play} disabled={busy || playing || !canPlay}>{playing ? 'Playing…' : ready ? canPlay ? 'Play again' : 'Clip played' : 'Listen to clip'}</button>
       <span role="status">{playing ? `${Math.floor(elapsed)} / ${Math.ceil(clip.duration)} seconds` : ready ? 'Listening complete. Enter your ratings below.' : canPlay ? `${Math.ceil(clip.duration)} seconds · ${experiment.max_plays === 1 ? 'One listen' : `Up to ${experiment.max_plays} listens`}` : 'Playback interrupted. Please ask the researcher for assistance.'}</span>
     </section>
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>

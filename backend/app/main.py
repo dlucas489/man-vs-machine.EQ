@@ -39,7 +39,7 @@ def health():
 @app.get("/api/catalog")
 def list_catalog():
     return {"packs": store.list("packs"), "experiments": store.list("experiments"),
-            "sessions": store.list("sessions"), "runs": store.list("runs"), "inference": inference.model_status()}
+            "sessions": store.list("sessions"), "runs": inference.runs(), "inference": inference.model_status()}
 
 
 @app.post("/api/packs/import")
@@ -121,7 +121,7 @@ def start_run(request: RunInput):
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str):
-    return store.get("runs", run_id)
+    return inference.get_run(run_id)
 
 
 @app.post("/api/snapshot")

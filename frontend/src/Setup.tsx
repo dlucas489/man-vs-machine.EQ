@@ -6,7 +6,7 @@ import type { Catalog, Experiment, Pack, PackDetail, Scale, SessionView } from '
 const template = 'clip_id,path,valence,arousal,dominance\nclip-001,Audios/example.wav,4,4,4\n';
 
 export function Setup({ catalog, reload }: { catalog: Catalog; reload: () => Promise<void> }) {
-  const [name, setName] = useState('Audio Pack 1');
+  const [name, setName] = useState(`Audio Pack ${catalog.packs.length + 1}`);
   const [dataset, setDataset] = useState('MSP-Podcast · version TBD · Test1');
   const [sourceRoot, setSourceRoot] = useState('');
   const [archive, setArchive] = useState('');
@@ -17,7 +17,7 @@ export function Setup({ catalog, reload }: { catalog: Catalog; reload: () => Pro
   const [detail, setDetail] = useState<PackDetail | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [versionName, setVersionName] = useState('');
-  const [experimentName, setExperimentName] = useState('Experiment 1');
+  const [experimentName, setExperimentName] = useState(`Experiment ${catalog.experiments.length + 1}`);
   const [instructions, setInstructions] = useState('Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue.');
   const [scale, setScale] = useState<Scale>({ minimum: 1, maximum: 7, step: 1 });
   const [order, setOrder] = useState('random');

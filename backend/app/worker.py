@@ -39,7 +39,7 @@ def run_batch(run_id):
                 revision = HfApi().model_info(metadata["repository"], revision="main").sha
                 configuration = {"model": name, "repository": metadata["repository"], "revision": revision,
                                  "preprocessing": adapters.PREPROCESSING, "adapter_sha256": implementation,
-                                 "versions": versions, "device": run["device"]}
+                                 "versions": versions, "device": run["device"], "output_order": metadata["order"]}
                 if name == "whisper":
                     configuration["upstream_revision"] = adapters.VOX_REVISION
                 fingerprint = hashlib.sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
@@ -47,6 +47,14 @@ def run_batch(run_id):
                 store.save("runs", run)
                 for item in pack["items"]:
                     clip = store.get("clips", item["clip_id"])
+                    try:
+                        actual_digest = hashlib.sha256((DATA / clip["file"]).read_bytes()).hexdigest()
+                        if actual_digest != clip["sha256"]:
+                            raise ValueError("Audio checksum changed since import; create a new pack from the intended files")
+                    except Exception as error:
+                        run["errors"].append({"model": name, "clip_id": clip["id"], "error": f"{type(error).__name__}: {error}"})
+                        store.save("runs", run)
+                        continue
                     prediction_id = "prediction-" + hashlib.sha256((clip["sha256"] + fingerprint).encode()).hexdigest()[:32]
                     try:
                         store.get("predictions", prediction_id)

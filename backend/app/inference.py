@@ -7,6 +7,8 @@ import sys
 from .config import ROOT, RUNTIME
 from .storage import identifier, store, timestamp
 
+PROCESSES = {}
+
 MODELS = {
     "wav2vec2": {"repository": "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", "order": ["arousal", "dominance", "valence"]},
     "wavlm": {"repository": "3loi/SER-Odyssey-Baseline-WavLM-Multi-Attributes", "order": ["arousal", "dominance", "valence"]},
@@ -24,10 +26,13 @@ def start_run(request):
     if not model_status()["installed"]:
         raise ValueError('Install the optional model dependencies first: python -m pip install -e ".[models]"')
     with store.lock:
-        for run in store.list("runs"):
+        for run in runs():
             if run["status"] in ("pending", "running"):
                 pid = run.get("pid")
                 alive = False
+                process = PROCESSES.get(run["id"])
+                if process is not None and process.poll() is not None:
+                    pid = None
                 if pid:
                     try:
                         os.kill(pid, 0)
@@ -45,6 +50,29 @@ def start_run(request):
         with log_path.open("w") as log:
             process = subprocess.Popen([sys.executable, "-m", "app.worker", run["id"]], cwd=ROOT,
                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        PROCESSES[run["id"]] = process
         run["pid"] = process.pid
         store.save("runs", run)
     return run
+
+
+def get_run(run_id):
+    run = store.get("runs", run_id)
+    process = PROCESSES.get(run_id)
+    if process is not None and process.poll() is not None:
+        if run["status"] in ("pending", "running"):
+            run.update(status="interrupted", finished_at=timestamp())
+            run["errors"].append({"error": "The inference process stopped before completing. Start another batch to retry missing predictions."})
+            store.save("runs", run)
+        PROCESSES.pop(run_id, None)
+    elif process is None and run["status"] in ("pending", "running") and run.get("pid"):
+        try:
+            os.kill(run["pid"], 0)
+        except ProcessLookupError:
+            run.update(status="interrupted", finished_at=timestamp())
+            store.save("runs", run)
+    return run
+
+
+def runs():
+    return [get_run(run["id"]) for run in store.list("runs")]
