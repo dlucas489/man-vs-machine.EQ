@@ -835,11 +835,10 @@ button.audio-list-item[aria-pressed="true"] {
   height: 20px;
   fill: currentColor;
 }
-.rating-placeholder {
-  text-align: center;
+.rating-status {
   color: var(--muted);
   font-size: 0.9rem;
-  padding: 4rem 1rem;
+  margin-bottom: 1.25rem;
 }
 .rating-scale {
   border: 0;
@@ -853,8 +852,13 @@ button.audio-list-item[aria-pressed="true"] {
   padding: 0;
   margin-bottom: 0.3rem;
 }
-.rating-scale:disabled {
-  opacity: 0.55;
+.rating-scale:disabled .rating-choices input:not(:checked) + span {
+  background: #f5f6f3;
+  border-color: var(--border);
+}
+.rating-scale:disabled input,
+.rating-scale:disabled label {
+  cursor: not-allowed;
 }
 .manikins {
   display: flex;
@@ -926,11 +930,6 @@ button.audio-list-item[aria-pressed="true"] {
   border-top: 1px solid var(--border);
   margin: 2.5rem 0 0;
   padding-top: 0.5rem;
-}
-.researcher-controls > summary {
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 400;
 }
 .completion {
   padding-top: 18vh;
@@ -1078,9 +1077,6 @@ button.audio-list-item[aria-pressed="true"] {
   .inline-form {
     align-items: stretch;
     flex-direction: column;
-  }
-  .rating-placeholder {
-    padding: 2rem 0.5rem;
   }
   .completion {
     padding-top: 16vh;

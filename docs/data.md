@@ -34,7 +34,7 @@ Only one experiment can be open at a time. **Close experiment** ends collection 
 
 Enter a participant name in Setup and choose **Start collecting**. Only one participant runs at a time. Collect hides researcher navigation and blocks navigation to Data or Setup until the researcher returns from the completion or discarded-session screen.
 
-Participants must finish listening before the three rating scales appear. The scales are also hidden during any allowed replay. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
+The three rating scales remain visible before and during playback, with their inputs disabled until the clip finishes. During an allowed replay, inputs lock again and retain any selected ratings. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
 
 Clip order is saved for each run. VAD question order cycles through all six permutations across completed participant runs and stays fixed for every clip within a run. An interrupted attempt does not consume the next counterbalancing position.
 
@@ -46,7 +46,7 @@ There is no resume or recovery flow for an interrupted participant attempt. Relo
 
 Data opens the current experiment, or the most recently closed experiment when none is open. Choose another experiment from the selector. Search the audio list and select a recording for playback and its VAD graph.
 
-The graph compares ground truth, models, and participants on a normalized 0–1 scale. Models and participants default to arithmetic means of the available scores, with counts shown. The selectors switch either group to an individual model or participant and remain selected while moving between clips. Matching values stay visible through distinct shapes and horizontally separated markers. Missing scores say **Not collected**; values outside 0–1 are marked at the axis boundary and retain their exact numbers in the tables. Expand individual scores for full stored normalized and original values.
+The graph compares ground truth, models, and participants on a normalized 0–1 scale. Select any combination of individual scores, **Model mean**, and **Participant mean**. Each mean uses all available scores in its group for that recording, with counts shown, regardless of which individual scores are selected. Selections are saved per experiment and persist when switching recordings or reloading. Markers form compact groups for each dimension, with distinct shapes and horizontal spacing to keep matching values visible. Hover or focus a marker for its exact score. Missing scores say **Not collected**; values outside 0–1 are marked at the axis boundary and retain their exact numbers in the tables. Expand individual scores for full stored normalized and original values.
 
 ## CSV storage
 

@@ -7,6 +7,8 @@ import {
   type Catalog,
   type Experiment,
   type Clip,
+  type Row,
+  type VAD,
 } from "./types";
 import {
   VadChart,
@@ -49,6 +51,23 @@ function initialExperiment(experiments: Experiment[]) {
 
 function clipName(clip: Clip) {
   return clip.name || clip.source_id.split(/[\\/]/).at(-1) || clip.source_id;
+}
+
+function mean(rows: Row[]): VAD | null {
+  if (!rows.length) return null;
+  return Object.fromEntries(
+    dimensions.map((dimension) => {
+      const values = rows
+        .map((row) => row[dimension])
+        .filter(Number.isFinite);
+      return [
+        dimension,
+        values.length
+          ? values.reduce((sum, value) => sum + value, 0) / values.length
+          : Number.NaN,
+      ];
+    }),
+  ) as VAD;
 }
 
 function ScoreCell({ value }: { value: number | undefined }) {
@@ -165,6 +184,7 @@ function ClipTitle({
 }
 
 const selectionKey = "study.hidden-scores";
+const aggregateKeys = ["model-mean", "participant-mean"];
 function savedSelections(): Record<string, string[]> {
   try {
     const parsed: unknown = JSON.parse(
@@ -172,13 +192,27 @@ function savedSelections(): Record<string, string[]> {
     );
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
       return {};
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        ([, value]) =>
-          Array.isArray(value) &&
-          value.every((item) => typeof item === "string"),
-      ),
+    const entries = Object.entries(parsed).filter(
+      (entry): entry is [string, string[]] =>
+        Array.isArray(entry[1]) &&
+        entry[1].every((item) => typeof item === "string"),
     );
+    const selections: Record<string, string[]> = Object.fromEntries(
+      entries.filter(([key]) => !key.includes(":")),
+    );
+    // Older selections belonged to individual clips. Use the first saved
+    // clip by ID when an experiment has no shared selection yet.
+    for (const [key, hidden] of entries.sort(([left], [right]) =>
+      left.localeCompare(right),
+    )) {
+      const separator = key.indexOf(":");
+      if (separator < 0) continue;
+      const experiment = key.slice(0, separator);
+      if (!Object.hasOwn(selections, experiment)) {
+        selections[experiment] = [...new Set([...hidden, ...aggregateKeys])];
+      }
+    }
+    return selections;
   } catch {
     return {};
   }
@@ -195,6 +229,14 @@ export function Data({ catalog }: { catalog: Catalog }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(selectionKey, JSON.stringify(hiddenScores));
+    } catch {
+      /* Selections still work for this visit. */
+    }
+  }, [hiddenScores]);
 
   useEffect(() => {
     if (
@@ -261,13 +303,23 @@ export function Data({ catalog }: { catalog: Catalog }) {
     visibleClips.find((clip) => clip.id === selectedClipId) || visibleClips[0];
   const clipRows =
     analysis?.rows.filter((row) => row.clip_id === selectedClip?.id) || [];
-  const allSeries: ChartSeries[] = [
+  const modelRows = clipRows.filter((row) => row.kind === "model");
+  const participantRows = clipRows.filter((row) => row.kind === "participant");
+  const allSeries: (ChartSeries & { detail?: string })[] = [
     {
       key: "reference",
       kind: "reference",
       label: "Ground Truth",
       color: "#34443e",
       values: selectedClip?.reference.normalized || null,
+    },
+    {
+      key: "model-mean",
+      kind: "model",
+      label: "Model mean",
+      detail: `${modelRows.length} of ${models.length} models`,
+      color: "#243f6b",
+      values: mean(modelRows),
     },
     ...models.map(([key, label], index) => ({
       key,
@@ -279,6 +331,14 @@ export function Data({ catalog }: { catalog: Catalog }) {
           (row) => row.kind === "model" && modelKey(row.label) === key,
         ) || null,
     })),
+    {
+      key: "participant-mean",
+      kind: "participant",
+      label: "Participant mean",
+      detail: `${participantRows.length} ${participantRows.length === 1 ? "participant" : "participants"}`,
+      color: "#654626",
+      values: mean(participantRows),
+    },
     ...participants.map((person, index) => ({
       key: person.rater,
       kind: "participant" as const,
@@ -290,19 +350,10 @@ export function Data({ catalog }: { catalog: Catalog }) {
         ) || null,
     })),
   ];
-  const clipSelectionKey = `${experimentId}:${selectedClip?.id}`;
-  const hidden = hiddenScores[clipSelectionKey] || [];
+  const hidden = hiddenScores[experimentId] || aggregateKeys;
   const series = allSeries.filter((item) => !hidden.includes(item.key));
   function selectScores(next: string[]) {
-    setHiddenScores((previous) => {
-      const updated = { ...previous, [clipSelectionKey]: next };
-      try {
-        localStorage.setItem(selectionKey, JSON.stringify(updated));
-      } catch {
-        /* Selections still work for this visit. */
-      }
-      return updated;
-    });
+    setHiddenScores((previous) => ({ ...previous, [experimentId]: next }));
   }
   function renameClip(name: string) {
     setAnalysis((previous) =>
@@ -444,14 +495,25 @@ export function Data({ catalog }: { catalog: Catalog }) {
                   <div className="score-selection-actions">
                     <button
                       className="link-button"
-                      onClick={() => selectScores([])}
+                      onClick={() =>
+                        selectScores(
+                          hidden.filter(
+                            (key) => !allSeries.some((item) => item.key === key),
+                          ),
+                        )
+                      }
                     >
                       Select all
                     </button>
                     <button
                       className="link-button"
                       onClick={() =>
-                        selectScores(allSeries.map((item) => item.key))
+                        selectScores([
+                          ...new Set([
+                            ...hidden,
+                            ...allSeries.map((item) => item.key),
+                          ]),
+                        ])
                       }
                     >
                       Clear all
@@ -485,6 +547,7 @@ export function Data({ catalog }: { catalog: Catalog }) {
                       </svg>
                       <span>
                         {item.label}
+                        {item.detail && <small>{item.detail}</small>}
                         {!item.values && <small>Not collected</small>}
                       </span>
                     </label>
