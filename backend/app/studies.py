@@ -105,6 +105,32 @@ def close_experiment(experiment_id):
     return experiment
 
 
+def rename_experiment(experiment_id, name):
+    name = name.strip()
+    if not 1 <= len(name) <= 200:
+        raise ValueError("Experiment names must contain between 1 and 200 characters")
+    with store.writing():
+        records = store.records()
+        experiment = records[("experiments", experiment_id)]
+        experiment["name"] = name
+        store.persist(records)
+    return experiment
+
+
+def reopen_experiment(experiment_id):
+    with store.writing():
+        records = store.records()
+        experiment = records[("experiments", experiment_id)]
+        if any(kind == "experiments" and value["id"] != experiment_id
+               and value.get("status") == "open"
+               for (kind, _), value in records.items()):
+            raise ValueError("Close the open experiment before reopening another")
+        if experiment.get("status") != "open":
+            experiment.update(status="open", closed_at=None)
+            store.persist(records)
+    return experiment
+
+
 def delete_experiment(experiment_id):
     with store.writing():
         records = store.records()

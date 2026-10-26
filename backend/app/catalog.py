@@ -69,6 +69,18 @@ def rename_audio(clip_id, name):
     return clip
 
 
+def rename_pack(pack_id, name):
+    name = name.strip()
+    if not 1 <= len(name) <= 200:
+        raise ValueError("Audio Pack names must contain between 1 and 200 characters")
+    with store.writing():
+        records = store.records()
+        pack = records[("packs", pack_id)]
+        pack["name"] = name
+        store.persist(records)
+    return pack
+
+
 def import_pack(request: PackImport):
     if not request.source_root.strip() and not request.archive_url.strip():
         raise ValueError("Supply an audio folder, base URL, or archive URL")

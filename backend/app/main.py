@@ -7,8 +7,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import analysis, catalog, inference, studies
 from .config import DATA
 from .schemas import (
-    AudioNameInput,
     ExperimentInput,
+    NameInput,
     PackImport,
     PackSelection,
     RatingInput,
@@ -87,6 +87,11 @@ def pack_detail(pack_id: str):
     return inference.pack_view(catalog.pack_detail(pack_id))
 
 
+@app.patch("/api/packs/{pack_id}")
+def rename_pack(pack_id: str, request: NameInput):
+    return catalog.rename_pack(pack_id, request.name)
+
+
 @app.post("/api/packs/{pack_id}/prepare")
 def prepare_pack(pack_id: str):
     return inference.prepare_pack(pack_id)
@@ -102,9 +107,19 @@ def create_experiment(request: ExperimentInput):
     return studies.create_experiment(request)
 
 
+@app.patch("/api/experiments/{experiment_id}")
+def rename_experiment(experiment_id: str, request: NameInput):
+    return studies.rename_experiment(experiment_id, request.name)
+
+
 @app.post("/api/experiments/{experiment_id}/close")
 def close_experiment(experiment_id: str):
     return studies.close_experiment(experiment_id)
+
+
+@app.post("/api/experiments/{experiment_id}/reopen")
+def reopen_experiment(experiment_id: str):
+    return studies.reopen_experiment(experiment_id)
 
 
 @app.delete("/api/experiments/{experiment_id}")
@@ -149,7 +164,7 @@ def audio(clip_id: str):
 
 
 @app.patch("/api/audio/{clip_id}")
-def rename_audio(clip_id: str, request: AudioNameInput):
+def rename_audio(clip_id: str, request: NameInput):
     return catalog.rename_audio(clip_id, request.name)
 
 
