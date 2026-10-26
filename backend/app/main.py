@@ -1,7 +1,6 @@
 """Local API. Participant routes expose only the current trial and protocol."""
 
 from contextlib import asynccontextmanager
-import sqlite3
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -120,6 +119,18 @@ def audio(clip_id: str):
     return FileResponse(DATA / clip["file"])
 
 
+@app.get("/api/data/master")
+def master_csv():
+    store.rebuild()
+    return FileResponse(store.master, filename="master.csv")
+
+
+@app.get("/api/data/clips/{clip_id}")
+def clip_csv(clip_id: str):
+    store.get("clips", clip_id)
+    return FileResponse(store.details / f"{clip_id}.csv", filename=f"{clip_id}.csv")
+
+
 @app.get("/api/analysis/{experiment_id}")
 def comparisons(
     experiment_id: str,
@@ -156,11 +167,9 @@ def get_run(run_id: str):
 
 @app.post("/api/snapshot")
 def snapshot():
-    relative = Path("experiments") / "snapshots" / f"{identifier('snapshot')}.sqlite3"
+    relative = Path("experiments") / "snapshots" / f"{identifier('snapshot')}.zip"
     destination = DATA / relative
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with store.connect() as source, sqlite3.connect(destination) as target:
-        source.backup(target)
+    store.snapshot(destination)
     return {"files": [relative.as_posix()]}
 
 

@@ -5,7 +5,7 @@ import pandas as pd
 
 from .catalog import pack_detail
 from .config import DATA
-from .storage import atomic_json, identifier, store, timestamp
+from .storage import atomic_csv, identifier, store, timestamp
 
 DIMENSIONS = ("valence", "arousal", "dominance")
 
@@ -19,6 +19,7 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
         rating
         for rating in store.list("participants")
         if rating["experiment_id"] == experiment_id
+        and rating["clip_id"] in references
         and (include_sandbox or not rating["sandbox"])
     ]
     for rating in ratings:
@@ -161,7 +162,12 @@ def export_analysis(
     frame = pd.DataFrame(result["rows"])
     frame.to_csv(directory / "ratings.csv", index=False)
     pd.DataFrame(result["metrics"]).to_csv(directory / "metrics.csv", index=False)
-    atomic_json(directory / "analysis.json", {**result, "created_at": timestamp()})
+    selection = {
+        "created_at": timestamp(), "experiment_id": experiment_id,
+        "pack_id": result["pack"]["id"], "include_sandbox": include_sandbox,
+        "kind": kind or "ALL", "rater": rater or "ALL", "clip_id": clip_id or "ALL",
+    }
+    atomic_csv(directory / "selection.csv", list(selection), [selection])
     fig, axes = plt.subplots(1, 3, figsize=(12, 4), layout="constrained")
     for axis, dimension in zip(axes, DIMENSIONS):
         if not frame.empty:

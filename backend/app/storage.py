@@ -1,18 +1,18 @@
-"""Readable JSON records with a rebuildable SQLite index.
+"""CSV-backed study records and a regenerable audio-first master table."""
 
-JSON is authoritative. Each replacement is atomic; the index is rebuilt at startup.
-Run one API process and collect participant data on one designated machine.
-"""
-
-import json
+import csv
+import os
 import re
-import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from .config import CATEGORIES, DATA, RUNTIME
+from .csv_records import read_records, record_rows
+from .master_csv import master_table
 
 
 def timestamp():
@@ -23,82 +23,150 @@ def identifier(prefix):
     return f"{prefix}-{uuid4().hex[:12]}"
 
 
-def atomic_json(path: Path, value):
+def atomic_csv(path, columns, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f".{uuid4().hex}.tmp")
     try:
-        temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+        with temporary.open("w", newline="", encoding="utf-8") as output:
+            writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+            output.flush()
+            os.fsync(output.fileno())
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
 
 
 class Store:
-    def __init__(self):
+    def __init__(self, data=DATA, runtime=RUNTIME):
+        self.data = Path(data)
+        self.runtime = Path(runtime)
         self.lock = RLock()
-        RUNTIME.mkdir(parents=True, exist_ok=True)
-        self.database = RUNTIME / "study.sqlite3"
-        with self.connect() as db:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS records (category TEXT, id TEXT, payload TEXT, PRIMARY KEY(category, id))"
-            )
-        for directory in CATEGORIES.values():
-            (DATA / directory).mkdir(parents=True, exist_ok=True)
+        self.details = self.data / "ratings" / "clips"
+        self.master = self.data / "ratings" / "master.csv"
+        self.runtime.mkdir(parents=True, exist_ok=True)
+        self.details.mkdir(parents=True, exist_ok=True)
 
-    def connect(self):
-        return sqlite3.connect(self.database, timeout=30)
+    @contextmanager
+    def writing(self):
+        """Serialize API/worker writes before reading, replacing, and refreshing CSVs."""
+        with self.lock, (self.data / "ratings" / ".storage.lock").open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                lock.write(b"0")
+                lock.flush()
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if os.name == "nt":
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
-    def path(self, category, record_id):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", record_id):
-            raise ValueError("Invalid record identifier")
-        return DATA / CATEGORIES[category] / f"{record_id}.json"
-
-    def rebuild(self):
-        with self.lock, self.connect() as db:
-            db.execute("DELETE FROM records")
-            for category, directory in CATEGORIES.items():
-                for path in sorted((DATA / directory).glob("*.json")):
-                    value = json.loads(path.read_text())
-                    if value["id"] != path.stem:
-                        raise ValueError(f"Record ID does not match filename: {path}")
-                    db.execute(
-                        "INSERT INTO records VALUES (?, ?, ?)",
-                        (category, value["id"], json.dumps(value)),
-                    )
-
-    def save(self, category, value):
-        with self.lock:
-            atomic_json(self.path(category, value["id"]), value)
-            with self.connect() as db:
-                db.execute(
-                    "INSERT OR REPLACE INTO records VALUES (?, ?, ?)",
-                    (category, value["id"], json.dumps(value)),
-                )
-        return value
+    def records(self):
+        records = {}
+        for path in sorted(self.details.glob("*.csv")):
+            for category, record in read_records(path):
+                key = (category, record["id"])
+                if category not in CATEGORIES or key in records:
+                    raise ValueError(f"Duplicate or unknown CSV record: {key}")
+                records[key] = record
+        return records
 
     def get(self, category, record_id):
-        # Reading the authoritative file also sees updates from inference workers.
-        path = self.path(category, record_id)
-        if not path.exists():
-            raise KeyError(f"{category}: {record_id} was not found")
-        return json.loads(path.read_text())
+        return self.records()[(category, record_id)]
 
     def list(self, category):
-        with self.connect() as db:
-            rows = db.execute(
-                "SELECT payload FROM records WHERE category = ? ORDER BY id",
-                (category,),
-            ).fetchall()
-        return [json.loads(row[0]) for row in rows]
+        return [record for (kind, _), record in sorted(self.records().items()) if kind == category]
+
+    def assign_raters(self, records):
+        """Keep P/D identities stable, including after sandbox records are cleared."""
+        experiments = [record for (kind, _), record in records.items() if kind == "experiments"]
+        sessions = sorted((record for (kind, _), record in records.items() if kind == "sessions"), key=lambda item: (item["created_at"], item["id"]))
+        for session in sessions:
+            experiment = records[("experiments", session["experiment_id"])]
+            prefix = "D" if session["sandbox"] else "P"
+            counter = f"csv_next_{prefix}"
+            used = [int(item["csv_rater_id"][1:]) for item in sessions if item.get("csv_rater_id", "").startswith(prefix)]
+            next_id = max([item.get(counter, 1) for item in experiments] + [number + 1 for number in used])
+            if "csv_rater_id" not in session:
+                session["csv_rater_id"] = f"{prefix}{next_id:02}"
+                experiment[counter] = next_id + 1
+        for (kind, _), record in records.items():
+            if kind == "participants":
+                record["csv_rater_id"] = records[("sessions", record["session_id"])]["csv_rater_id"]
+
+    def location(self, category, record, records):
+        if category == "clips":
+            clip_id = record["id"]
+        elif category in ("reference", "predictions", "participants"):
+            clip_id = record["clip_id"]
+        elif category == "sessions":
+            clip_id = record["order"][0]
+        else:
+            pack = record if category == "packs" else records[("packs", record["pack_id"])]
+            clip_id = pack["items"][0]["clip_id"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", clip_id) or ("clips", clip_id) not in records:
+            raise ValueError(f"Missing or invalid clip for {category}: {record['id']}")
+        return self.details / f"{clip_id}.csv"
+
+    def persist(self, records):
+        self.assign_raters(records)
+        grouped = {}
+        for (category, _), record in sorted(records.items()):
+            grouped.setdefault(self.location(category, record, records), []).append((category, record))
+        # Replace only changed detail files. Each file is a complete atomic record set.
+        for path, values in grouped.items():
+            if path.exists() and read_records(path) == values:
+                continue
+            columns, rows = record_rows(values)
+            atomic_csv(path, columns, rows)
+        columns, rows = master_table(records)
+        atomic_csv(self.master, columns, rows)
+
+    def rebuild(self):
+        legacy = [path for directory in CATEGORIES.values() for path in (self.data / directory).glob("*.json")]
+        if legacy:
+            raise ValueError("Legacy JSON data found. Stop collection and run: python -m app.migrate_csv")
+        with self.writing():
+            self.persist(self.records())
+
+    def save(self, category, value):
+        if category not in CATEGORIES or not re.fullmatch(r"[A-Za-z0-9_-]+", value["id"]):
+            raise ValueError("Invalid CSV record identity")
+        with self.writing():
+            records = self.records()
+            records[(category, value["id"])] = value
+            self.persist(records)
+        return value
 
     def delete(self, category, record_id):
-        with self.lock:
-            self.path(category, record_id).unlink(missing_ok=True)
-            with self.connect() as db:
-                db.execute(
-                    "DELETE FROM records WHERE category = ? AND id = ?",
-                    (category, record_id),
-                )
+        if category not in ("participants", "sessions"):
+            raise ValueError("Only sandbox sessions and ratings can be deleted")
+        with self.writing():
+            records = self.records()
+            record = records[(category, record_id)]
+            if not record.get("sandbox"):
+                raise ValueError("Real participant records cannot be deleted")
+            del records[(category, record_id)]
+            self.persist(records)
+
+    def snapshot(self, destination):
+        """Archive the actual CSV records, rather than a separate database."""
+        with self.writing():
+            self.persist(self.records())
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
+                for path in [self.master, *sorted(self.details.glob("*.csv"))]:
+                    archive.write(path, path.relative_to(self.data).as_posix())
 
 
 store = Store()

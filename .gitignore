@@ -8,3 +8,7 @@ frontend/dist/
 .DS_Store
 .env
 *.tsbuildinfo
+
+# Local CSV coordination and interrupted writes
+/data/ratings/.storage.lock
+/data/**/*.tmp
