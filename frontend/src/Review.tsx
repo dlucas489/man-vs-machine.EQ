@@ -43,12 +43,21 @@ export function Review({ catalog }: { catalog: Catalog }) {
     };
   }, [experimentId, query, refresh]);
 
-  const raters = [
-    ...new Map(
-      (analysis?.available_raters || []).map((value) => [value.rater, value]),
-    ).values(),
-  ];
+  const raters = analysis?.available_raters || [];
   const selectedClip = analysis?.pack.clips.find((clip) => clip.id === clipId);
+
+  async function save(path: string) {
+    setBusy(true);
+    setError("");
+    try {
+      setFiles((await api<{ files: string[] }>(path, "POST")).files);
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <div className="page-heading">
@@ -257,16 +266,12 @@ export function Review({ catalog }: { catalog: Catalog }) {
                         {row.label}
                         {row.sandbox && <small>Sandbox</small>}
                       </td>
-                      <td>
-                        {number(row.valence)} / {number(row.reference_valence)}
-                      </td>
-                      <td>
-                        {number(row.arousal)} / {number(row.reference_arousal)}
-                      </td>
-                      <td>
-                        {number(row.dominance)} /{" "}
-                        {number(row.reference_dominance)}
-                      </td>
+                      {dimensions.map((dimension) => (
+                        <td key={dimension}>
+                          {number(row[dimension])} /{" "}
+                          {number(row[`reference_${dimension}`])}
+                        </td>
+                      ))}
                       <td>
                         <button
                           className="secondary"
@@ -298,52 +303,24 @@ export function Review({ catalog }: { catalog: Catalog }) {
           <section>
             <h2>Save results</h2>
             <p>
-              Export this selection as CSV tables, a JSON analysis record, and
-              PNG/PDF comparison figures. A SQLite snapshot captures the
-              complete current index.
+              Export this selection as CSV tables and PNG/PDF comparison figures.
+              A CSV snapshot captures all saved study records.
             </p>
             <div className="actions">
               <button
                 disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  try {
-                    setFiles(
-                      (
-                        await api<{ files: string[] }>(
-                          `/analysis/${experimentId}/export?${query}`,
-                          "POST",
-                        )
-                      ).files,
-                    );
-                  } catch (error) {
-                    setError(message(error));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                onClick={() =>
+                  void save(`/analysis/${experimentId}/export?${query}`)
+                }
               >
                 {busy ? "Saving…" : "Export tables and figures"}
               </button>
               <button
                 className="secondary"
                 disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    setFiles(
-                      (await api<{ files: string[] }>("/snapshot", "POST"))
-                        .files,
-                    );
-                  } catch (error) {
-                    setError(message(error));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                onClick={() => void save("/snapshot")}
               >
-                Save database snapshot
+                Save CSV snapshot
               </button>
             </div>
             <Downloads files={files} />
