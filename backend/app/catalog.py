@@ -42,14 +42,15 @@ def download(url, destination):
 
 
 def pack_detail(pack_id):
-    pack = store.get("packs", pack_id)
+    records = store.records()
+    pack = records[("packs", pack_id)]
     return {
         **pack,
         "clips": [
             {
-                **store.get("clips", item["clip_id"]),
+                **records[("clips", item["clip_id"])],
                 "source_id": item["source_id"],
-                "reference": store.get("reference", item["reference_id"]),
+                "reference": records[("reference", item["reference_id"])],
             }
             for item in pack["items"]
         ],

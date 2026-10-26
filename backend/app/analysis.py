@@ -33,12 +33,12 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
                 rating["sandbox"],
             )
         )
-    # Identical cached predictions count once per model configuration and clip.
-    predictions = {}
-    for prediction in store.list("predictions"):
-        if prediction["clip_id"] in references:
-            predictions[prediction["id"]] = prediction
-    for prediction in predictions.values():
+    predictions = [
+        prediction
+        for prediction in store.list("predictions")
+        if prediction["clip_id"] in references
+    ]
+    for prediction in predictions:
         rows.append(
             make_row(
                 prediction,
@@ -65,13 +65,12 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
     fingerprints = {row["rater"] for row in rows if row["kind"] == "model"}
     model_configurations = {
         prediction["fingerprint"]: prediction["configuration"]
-        for prediction in predictions.values()
+        for prediction in predictions
         if prediction["fingerprint"] in fingerprints
     }
     sessions = {
-        row["rater"]: store.get("sessions", row["rater"])
-        for row in rows
-        if row["kind"] == "participant"
+        rater: store.get("sessions", rater)
+        for rater in {row["rater"] for row in rows if row["kind"] == "participant"}
     }
     metrics = []
     frame = pd.DataFrame(rows)
