@@ -261,103 +261,101 @@ export function Participant({
               : `${Math.ceil(clip.duration)} seconds · ${experiment.max_plays === 1 ? "One listen" : `Up to ${experiment.max_plays} listens`}`}
         </span>
       </section>
-      {!clip.playback.ended || playing ? (
-        <div className="rating-placeholder" role="status">
-          The rating scales will appear after the clip finishes.
-        </div>
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          {order.map((dimension) => (
-            <fieldset
-              key={dimension}
-              className="rating-scale"
-              disabled={!ready}
-            >
-              <legend>{title(dimension)}</legend>
-              <div className="manikins" aria-hidden="true">
-                {[1, 2, 3, 4, 5].map((level) => (
-                  <img
-                    key={level}
-                    src={`/sam/${title(dimension)}-${level}.svg`}
-                    alt=""
-                  />
+      {(!clip.playback.ended || playing) && (
+        <p className="rating-status" role="status">
+          Ratings unlock after the clip finishes.
+        </p>
+      )}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        {order.map((dimension) => (
+          <fieldset
+            key={dimension}
+            className="rating-scale"
+            disabled={!ready}
+          >
+            <legend>{title(dimension)}</legend>
+            <div className="manikins" aria-hidden="true">
+              {[1, 2, 3, 4, 5].map((level) => (
+                <img
+                  key={level}
+                  src={`/sam/${title(dimension)}-${level}.svg`}
+                  alt=""
+                />
+              ))}
+            </div>
+            <div className="anchors">
+              <span>{anchors[dimension][0]}</span>
+              <span>{anchors[dimension][1]}</span>
+            </div>
+            {choices.length <= 11 ? (
+              <div className="rating-choices">
+                {choices.map((choice) => (
+                  <label key={choice}>
+                    <input
+                      type="radio"
+                      name={dimension}
+                      value={choice}
+                      required
+                      checked={values[dimension] === choice}
+                      onChange={() =>
+                        setValues((previous) => ({
+                          ...previous,
+                          [dimension]: choice,
+                        }))
+                      }
+                    />
+                    <span>
+                      {Number.isInteger(choice) ? choice : choice.toFixed(3)}
+                    </span>
+                  </label>
                 ))}
               </div>
-              <div className="anchors">
-                <span>{anchors[dimension][0]}</span>
-                <span>{anchors[dimension][1]}</span>
-              </div>
-              {choices.length <= 11 ? (
-                <div className="rating-choices">
-                  {choices.map((choice) => (
-                    <label key={choice}>
-                      <input
-                        type="radio"
-                        name={dimension}
-                        value={choice}
-                        required
-                        checked={values[dimension] === choice}
-                        onChange={() =>
-                          setValues((previous) => ({
-                            ...previous,
-                            [dimension]: choice,
-                          }))
-                        }
-                      />
-                      <span>
-                        {Number.isInteger(choice) ? choice : choice.toFixed(3)}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              ) : (
-                <label className="field">
-                  <span>
-                    Rating ({experiment.scale.minimum}–
-                    {experiment.scale.maximum})
-                  </span>
-                  <input
-                    type="number"
-                    required
-                    min={experiment.scale.minimum}
-                    max={experiment.scale.maximum}
-                    step={experiment.scale.step}
-                    value={values[dimension] ?? ""}
-                    onChange={(event) =>
-                      setValues((previous) => ({
-                        ...previous,
-                        [dimension]: Number(event.target.value),
-                      }))
-                    }
-                  />
-                </label>
-              )}
-            </fieldset>
-          ))}
-          <div className="submit-row">
-            <small>Submitted responses cannot be changed.</small>
-            <button
-              disabled={
-                !ready ||
-                dimensions.some((dimension) => values[dimension] === undefined)
-              }
-            >
-              {busy
-                ? "Saving…"
-                : session.position + 1 === session.total
-                  ? "Submit and finish"
-                  : "Submit and continue"}
-            </button>
-          </div>
-        </form>
-      )}
-      <details className="researcher-controls">
-        <summary>Researcher controls</summary>
+            ) : (
+              <label className="field">
+                <span>
+                  Rating ({experiment.scale.minimum}–
+                  {experiment.scale.maximum})
+                </span>
+                <input
+                  type="number"
+                  required
+                  min={experiment.scale.minimum}
+                  max={experiment.scale.maximum}
+                  step={experiment.scale.step}
+                  value={values[dimension] ?? ""}
+                  onChange={(event) =>
+                    setValues((previous) => ({
+                      ...previous,
+                      [dimension]: Number(event.target.value),
+                    }))
+                  }
+                />
+              </label>
+            )}
+          </fieldset>
+        ))}
+        <div className="submit-row">
+          <small>Submitted responses cannot be changed.</small>
+          <button
+            disabled={
+              !ready ||
+              dimensions.some((dimension) => values[dimension] === undefined)
+            }
+          >
+            {busy
+              ? "Saving…"
+              : session.position + 1 === session.total
+                ? "Submit and finish"
+                : "Submit and continue"}
+          </button>
+        </div>
+      </form>
+      <div className="researcher-controls">
         {confirmEnd ? (
           <div className="confirmation">
             <p>
@@ -384,14 +382,14 @@ export function Participant({
           </div>
         ) : (
           <button
-            className="link-button"
+            className="secondary"
             disabled={busy || playing}
             onClick={() => setConfirmEnd(true)}
           >
-            End this session
+            End Session
           </button>
         )}
-      </details>
+      </div>
     </main>
   );
 }
