@@ -92,6 +92,7 @@ try {
     console.log("Starting the API and browser app…");
     start("API", python, [
       "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000",
+      "--reload", "--reload-dir", fileURLToPath(new URL("../backend/app/", import.meta.url)),
     ]);
     start("Browser app", process.execPath, [
       fileURLToPath(new URL("../node_modules/vite/bin/vite.js", import.meta.url)),

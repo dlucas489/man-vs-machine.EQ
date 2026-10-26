@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import analysis, catalog, inference, studies
 from .config import DATA
 from .schemas import (
+    AudioNameInput,
     ExperimentInput,
     PackImport,
     PackSelection,
@@ -91,6 +92,11 @@ def prepare_pack(pack_id: str):
     return inference.prepare_pack(pack_id)
 
 
+@app.delete("/api/packs/{pack_id}")
+def delete_pack(pack_id: str):
+    return catalog.delete_pack(pack_id)
+
+
 @app.post("/api/experiments")
 def create_experiment(request: ExperimentInput):
     return studies.create_experiment(request)
@@ -99,6 +105,11 @@ def create_experiment(request: ExperimentInput):
 @app.post("/api/experiments/{experiment_id}/close")
 def close_experiment(experiment_id: str):
     return studies.close_experiment(experiment_id)
+
+
+@app.delete("/api/experiments/{experiment_id}")
+def delete_experiment(experiment_id: str):
+    return studies.delete_experiment(experiment_id)
 
 
 @app.post("/api/sessions")
@@ -135,6 +146,11 @@ def discard_session(session_id: str):
 def audio(clip_id: str):
     clip = store.get("clips", clip_id)
     return FileResponse(DATA / clip["file"])
+
+
+@app.patch("/api/audio/{clip_id}")
+def rename_audio(clip_id: str, request: AudioNameInput):
+    return catalog.rename_audio(clip_id, request.name)
 
 
 @app.get("/api/data/master")

@@ -25,6 +25,7 @@ export type Pack = {
 };
 export type Clip = {
   id: string;
+  name?: string;
   source_id: string;
   duration: number;
   reference: { raw: VAD; normalized: VAD };
@@ -45,6 +46,7 @@ export type Experiment = {
 export type SessionRecord = {
   id: string;
   participant: string;
+  csv_rater_id?: string;
   experiment_id: string;
   position: number;
   order: string[];
@@ -115,6 +117,7 @@ export type Metric = {
 };
 export type Analysis = {
   available_raters: { kind: string; rater: string; label: string }[];
+  sessions: Record<string, SessionRecord>;
   experiment: Experiment;
   pack: PackDetail;
   rows: Row[];

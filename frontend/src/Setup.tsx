@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
 import { Field, ScaleFields, number } from "./components";
 import type {
@@ -14,6 +14,44 @@ const template =
   "clip_id,path,valence,arousal,dominance\nclip-001,Audios/example.wav,4,4,4\n";
 const defaultInstructions =
   "Listen to each complete clip. Then rate the emotion expressed by the speaker on all three scales.";
+
+function DeleteConfirmation({
+  kind,
+  name,
+  description,
+  busy,
+  deleting,
+  onDelete,
+  onCancel,
+}: {
+  kind: "experiment" | "pack";
+  name: string;
+  description: string;
+  busy: boolean;
+  deleting: boolean;
+  onDelete: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="confirmation"
+      role="group"
+      aria-label={`Delete ${name} confirmation`}
+    >
+      <p>
+        Delete {name}? {description}
+      </p>
+      <div className="actions">
+        <button className="danger" disabled={busy} onClick={onDelete}>
+          {deleting ? "Deleting…" : `Delete ${kind}`}
+        </button>
+        <button className="secondary" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function Protocol({ experiment }: { experiment: Experiment }) {
   return (
@@ -77,7 +115,7 @@ function ClipList({
                 <td>
                   <input
                     type="checkbox"
-                    aria-label={`Include ${clip.source_id}`}
+                    aria-label={`Include ${clip.name || clip.source_id}`}
                     checked={selected?.includes(clip.id) ?? false}
                     onChange={(event) =>
                       onSelect(clip.id, event.target.checked)
@@ -85,7 +123,7 @@ function ClipList({
                   />
                 </td>
               )}
-              <th scope="row">{clip.source_id}</th>
+              <th scope="row">{clip.name || clip.source_id}</th>
               <td>{clip.duration.toFixed(1)} s</td>
               <td>
                 {number(clip.reference.normalized.valence)} /{" "}
@@ -96,7 +134,7 @@ function ClipList({
                 <audio
                   controls
                   preload="none"
-                  aria-label={`Listen to ${clip.source_id}`}
+                  aria-label={`Listen to ${clip.name || clip.source_id}`}
                   src={`/api/audio/${clip.id}`}
                   onPlay={(event) => {
                     const current = event.currentTarget;
@@ -129,6 +167,10 @@ export function Setup({
   const [pollError, setPollError] = useState("");
   const [participant, setParticipant] = useState("");
   const [closing, setClosing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    kind: "experiment" | "pack";
+    id: string;
+  } | null>(null);
   const [experimentName, setExperimentName] = useState(
     `Experiment ${catalog.experiments.length + 1}`,
   );
@@ -288,6 +330,32 @@ export function Setup({
       ?.focus({ preventScroll: true });
   }
 
+  function deleteExperiment(experiment: Experiment) {
+    void perform(`delete-experiment-${experiment.id}`, async () => {
+      await api(`/experiments/${experiment.id}`, "DELETE");
+      setDeleteTarget(null);
+      setClosing(false);
+      if (openExperiment?.id === experiment.id) setParticipant("");
+      setNotice(`${experiment.name} and its participant responses were deleted.`);
+    });
+  }
+
+  function deletePack(pack: Pack) {
+    void perform(`delete-pack-${pack.id}`, async () => {
+      await api(`/packs/${pack.id}`, "DELETE");
+      setDeleteTarget(null);
+      if (inspectedPack?.id === pack.id) setInspectedPack(null);
+      if (selectionPack?.id === pack.id) {
+        setSelectionPack(null);
+        setSelected([]);
+      }
+      if (packId === pack.id) setPackId("");
+      setNotice(
+        `${pack.name} was deleted. Audio files, reference scores, and model scores were kept.`,
+      );
+    });
+  }
+
   function downloadTemplate() {
     const url = URL.createObjectURL(new Blob([template], { type: "text/csv" }));
     const anchor = document.createElement("a");
@@ -316,274 +384,6 @@ export function Setup({
         <p role="status" className="notice">
           {notice}
         </p>
-      )}
-
-      {openExperiment ? (
-        <section
-          className="active-experiment"
-          aria-labelledby="open-experiment-heading"
-        >
-          <div className="section-heading experiment-header">
-            <div>
-              <h2 id="open-experiment-heading">{openExperiment.name}</h2>
-              <p>
-                {experimentPack?.name || "Audio Pack"} ·{" "}
-                {experimentPack?.items.length ?? 0}{" "}
-                {experimentPack?.items.length === 1 ? "clip" : "clips"} ·{" "}
-                {completeCount} completed {completeCount === 1 ? "run" : "runs"}
-              </p>
-            </div>
-            <span className="status-tag ready">Open</span>
-          </div>
-          <Protocol experiment={openExperiment} />
-          {unfinished && (
-            <div className="notice unfinished-attempt" role="status">
-              <h3>Unfinished attempt</h3>
-              <p>
-                {unfinished.participant} has an incomplete run. Discard this
-                attempt and its responses before starting a new participant or
-                closing the experiment.
-              </p>
-              <button
-                className="secondary"
-                disabled={!!busy}
-                onClick={() =>
-                  void perform("discard", async () => {
-                    await api(`/sessions/${unfinished.id}/discard`, "POST");
-                    setParticipant("");
-                    setNotice(
-                      "The unfinished attempt was discarded. You can start a new participant.",
-                    );
-                  })
-                }
-              >
-                {busy === "discard" ? "Discarding…" : "Discard attempt"}
-              </button>
-            </div>
-          )}
-          <form
-            className="launch-form inline-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (unfinished) return;
-              void perform(
-                "session",
-                async () => {
-                  const session = await api<SessionView>("/sessions", "POST", {
-                    experiment_id: openExperiment.id,
-                    participant: participant.trim(),
-                  });
-                  onStart(session);
-                },
-                false,
-              );
-            }}
-          >
-            <Field
-              label="Participant name"
-              hint={
-                hasRun
-                  ? "This name already has a run. Check that you have entered the next participant’s name."
-                  : "Enter the name to associate with this run."
-              }
-            >
-              <input
-                required
-                maxLength={80}
-                autoComplete="off"
-                disabled={!!unfinished}
-                value={participant}
-                onChange={(event) => setParticipant(event.target.value)}
-                placeholder="Participant name"
-              />
-            </Field>
-            <button disabled={!!busy || !!unfinished || !participant.trim()}>
-              {busy === "session"
-                ? "Starting…"
-                : completeCount > 0
-                  ? "Run again"
-                  : "Start collecting"}
-            </button>
-          </form>
-          <div className="form-actions">
-            {!closing ? (
-              <button
-                className="link-button"
-                disabled={!!busy || !!unfinished}
-                onClick={() => setClosing(true)}
-              >
-                Close experiment
-              </button>
-            ) : (
-              <div
-                className="confirmation"
-                role="group"
-                aria-label="Close experiment confirmation"
-              >
-                <p>
-                  Close {openExperiment.name}? Its data will remain available,
-                  and no new participant runs can be started.
-                </p>
-                <div className="actions">
-                  <button
-                    className="danger"
-                    disabled={!!busy || !!unfinished}
-                    onClick={() =>
-                      void perform("close", async () => {
-                        await api(
-                          `/experiments/${openExperiment.id}/close`,
-                          "POST",
-                        );
-                        setClosing(false);
-                        setParticipant("");
-                        setExperimentName(
-                          `Experiment ${catalog.experiments.length + 1}`,
-                        );
-                        setNotice(
-                          `${openExperiment.name} is closed. Its results are available in Data.`,
-                        );
-                      })
-                    }
-                  >
-                    {busy === "close" ? "Closing…" : "Close experiment"}
-                  </button>
-                  <button
-                    className="secondary"
-                    disabled={!!busy}
-                    onClick={() => setClosing(false)}
-                  >
-                    Keep open
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      ) : (
-        <section aria-labelledby="new-experiment-heading">
-          <div className="section-heading">
-            <div>
-              <h2 id="new-experiment-heading">Open an experiment</h2>
-              <p>
-                Choose a prepared Audio Pack. These settings stay fixed once the
-                experiment opens.
-              </p>
-            </div>
-          </div>
-          {!readyPacks.length && (
-            <p className="empty">
-              {preparing
-                ? "Your Audio Pack is preparing. You can open an experiment when it is ready."
-                : "Create an Audio Pack below to get started."}
-            </p>
-          )}
-          <form
-            ref={experimentForm}
-            className="narrow"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void perform("experiment", async () => {
-                const experiment = await api<Experiment>(
-                  "/experiments",
-                  "POST",
-                  {
-                    name: experimentName.trim(),
-                    pack_id: selectedPackId,
-                    instructions,
-                    scale,
-                    order,
-                    max_plays: maxPlays,
-                  },
-                );
-                setParticipant("");
-                setNotice(
-                  `${experiment.name} is open. Enter a participant name to begin.`,
-                );
-              });
-            }}
-          >
-            <fieldset
-              disabled={!!busy || !readyPacks.length}
-              className="plain-fieldset"
-            >
-              <div className="fields two">
-                <Field label="Experiment name">
-                  <input
-                    required
-                    maxLength={100}
-                    value={experimentName}
-                    onChange={(event) => setExperimentName(event.target.value)}
-                  />
-                </Field>
-                <Field label="Audio Pack">
-                  <select
-                    required
-                    value={selectedPackId}
-                    onChange={(event) => setPackId(event.target.value)}
-                  >
-                    <option value="">Select a ready pack</option>
-                    {readyPacks.map((pack) => (
-                      <option key={pack.id} value={pack.id}>
-                        {pack.name} · {pack.items.length}{" "}
-                        {pack.items.length === 1 ? "clip" : "clips"}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-              <p className="protocol-preview">
-                {scale.minimum}–{scale.maximum} ratings ·{" "}
-                {order === "random" ? "Random clip order" : "Pack order"} ·{" "}
-                {maxPlays === 1
-                  ? "One listen per clip"
-                  : `${maxPlays} listens per clip`}
-              </p>
-              <details className="secondary-details">
-                <summary>Edit participant instructions and protocol</summary>
-                <Field label="Participant instructions">
-                  <textarea
-                    required
-                    rows={3}
-                    value={instructions}
-                    onChange={(event) => setInstructions(event.target.value)}
-                  />
-                </Field>
-                <fieldset>
-                  <legend>Rating scale</legend>
-                  <ScaleFields value={scale} onChange={setScale} />
-                </fieldset>
-                <div className="fields two">
-                  <Field label="Clip order">
-                    <select
-                      value={order}
-                      onChange={(event) =>
-                        setOrder(event.target.value as "random" | "fixed")
-                      }
-                    >
-                      <option value="random">Random per participant</option>
-                      <option value="fixed">Pack order</option>
-                    </select>
-                  </Field>
-                  <Field label="Listens per clip">
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      max={10}
-                      value={maxPlays}
-                      onChange={(event) =>
-                        setMaxPlays(Number(event.target.value))
-                      }
-                    />
-                  </Field>
-                </div>
-              </details>
-              <button disabled={!selectedPackId || !experimentName.trim()}>
-                {busy === "experiment" ? "Opening…" : "Open experiment"}
-              </button>
-            </fieldset>
-          </form>
-        </section>
       )}
 
       <section className="pack-library" aria-labelledby="audio-packs-heading">
@@ -653,99 +453,127 @@ export function Setup({
                   const preparation = pack.preparation;
                   const status = preparation?.status || "unprepared";
                   return (
-                    <tr key={pack.id} role="row">
-                      <th scope="row" role="rowheader">
-                        {pack.name}
-                        <small>{pack.dataset}</small>
-                      </th>
-                      <td className="pack-count" role="cell">
-                        {pack.items.length}
-                        <span className="pack-count-label">
-                          {" "}
-                          {pack.items.length === 1 ? "clip" : "clips"}
-                        </span>
-                      </td>
-                      <td className="pack-preparation" role="cell">
-                        <span className={`status-tag ${status}`}>
-                          {status === "ready"
-                            ? "Ready"
-                            : status === "processing"
-                              ? "Preparing"
-                              : status === "failed"
-                                ? "Needs attention"
-                                : "Not prepared"}
-                        </span>
-                        {status === "processing" && (
-                          <>
+                    <Fragment key={pack.id}>
+                      <tr role="row">
+                        <th scope="row" role="rowheader">
+                          {pack.name}
+                          <small>{pack.dataset}</small>
+                        </th>
+                        <td className="pack-count" role="cell">
+                          {pack.items.length}
+                          <span className="pack-count-label">
+                            {" "}
+                            {pack.items.length === 1 ? "clip" : "clips"}
+                          </span>
+                        </td>
+                        <td className="pack-preparation" role="cell">
+                          <span className={`status-tag ${status}`}>
+                            {status === "ready"
+                              ? "Ready"
+                              : status === "processing"
+                                ? "Preparing"
+                                : status === "failed"
+                                  ? "Needs attention"
+                                  : "Not prepared"}
+                          </span>
+                          {status === "processing" && (
+                            <>
+                              <small>
+                                {preparation.completed} of {preparation.total}{" "}
+                                model ratings complete
+                              </small>
+                              <progress
+                                aria-label={`Preparing ${pack.name}`}
+                                value={preparation.completed}
+                                max={Math.max(1, preparation.total)}
+                              />
+                            </>
+                          )}
+                          {status === "failed" && (
                             <small>
-                              {preparation.completed} of {preparation.total}{" "}
-                              model ratings complete
+                              {preparation.error ||
+                                "Some ratings could not be prepared. Retry to finish this pack."}
                             </small>
-                            <progress
-                              aria-label={`Preparing ${pack.name}`}
-                              value={preparation.completed}
-                              max={Math.max(1, preparation.total)}
-                            />
-                          </>
-                        )}
-                        {status === "failed" && (
-                          <small>
-                            {preparation.error ||
-                              "Some ratings could not be prepared. Retry to finish this pack."}
-                          </small>
-                        )}
-                      </td>
-                      <td className="pack-actions" role="cell">
-                        <div className="actions">
-                          <button
-                            className="secondary"
-                            disabled={!!busy}
-                            aria-expanded={inspectedPack?.id === pack.id}
-                            onClick={() => {
-                              if (inspectedPack?.id === pack.id)
-                                setInspectedPack(null);
-                              else
-                                void perform(
-                                  `inspect-${pack.id}`,
-                                  async () =>
-                                    setInspectedPack(
-                                      await api<PackDetail>(
-                                        `/packs/${pack.id}`,
-                                      ),
-                                    ),
-                                  false,
-                                );
-                            }}
-                          >
-                            {busy === `inspect-${pack.id}`
-                              ? "Loading…"
-                              : inspectedPack?.id === pack.id
-                                ? "Hide clips"
-                                : "View clips"}
-                          </button>
-                          {(status === "failed" || status === "unprepared") && (
+                          )}
+                        </td>
+                        <td className="pack-actions" role="cell">
+                          <div className="actions">
                             <button
                               className="secondary"
                               disabled={!!busy}
-                              onClick={() =>
-                                void perform(`prepare-${pack.id}`, async () => {
-                                  await api(
-                                    `/packs/${pack.id}/prepare`,
-                                    "POST",
+                              aria-expanded={inspectedPack?.id === pack.id}
+                              onClick={() => {
+                                if (inspectedPack?.id === pack.id)
+                                  setInspectedPack(null);
+                                else
+                                  void perform(
+                                    `inspect-${pack.id}`,
+                                    async () =>
+                                      setInspectedPack(
+                                        await api<PackDetail>(
+                                          `/packs/${pack.id}`,
+                                        ),
+                                      ),
+                                    false,
                                   );
-                                })
+                              }}
+                            >
+                              {busy === `inspect-${pack.id}`
+                                ? "Loading…"
+                                : inspectedPack?.id === pack.id
+                                  ? "Hide clips"
+                                  : "View clips"}
+                            </button>
+                            {(status === "failed" || status === "unprepared") && (
+                              <button
+                                className="secondary"
+                                disabled={!!busy}
+                                onClick={() =>
+                                  void perform(`prepare-${pack.id}`, async () => {
+                                    await api(
+                                      `/packs/${pack.id}/prepare`,
+                                      "POST",
+                                    );
+                                  })
+                                }
+                              >
+                                {busy === `prepare-${pack.id}`
+                                  ? "Starting…"
+                                  : status === "failed"
+                                    ? "Retry preparation"
+                                    : "Prepare pack"}
+                              </button>
+                            )}
+                            <button
+                              className="link-button"
+                              disabled={!!busy}
+                              aria-label={`Delete ${pack.name}`}
+                              onClick={() =>
+                                setDeleteTarget({ kind: "pack", id: pack.id })
                               }
                             >
-                              {busy === `prepare-${pack.id}`
-                                ? "Starting…"
-                                : status === "failed"
-                                  ? "Retry preparation"
-                                  : "Prepare pack"}
+                              Delete
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                          </div>
+                        </td>
+                      </tr>
+                      {deleteTarget?.kind === "pack" &&
+                        deleteTarget.id === pack.id && (
+                          <tr className="pack-delete-confirmation" role="row">
+                            <td colSpan={4} role="cell">
+                              <DeleteConfirmation
+                                kind="pack"
+                                name={pack.name}
+                                description="This removes the pack from Setup. Audio files, reference scores, and model scores are kept. Delete any experiments using this pack first."
+                                busy={!!busy}
+                                deleting={busy === `delete-pack-${pack.id}`}
+                                onDelete={() => deletePack(pack)}
+                                onCancel={() => setDeleteTarget(null)}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1045,6 +873,303 @@ export function Setup({
         )}
       </section>
 
+      {openExperiment ? (
+        <section
+          className="active-experiment"
+          aria-labelledby="open-experiment-heading"
+        >
+          <div className="section-heading experiment-header">
+            <div>
+              <h2 id="open-experiment-heading">{openExperiment.name}</h2>
+              <p>
+                {experimentPack?.name || "Audio Pack"} ·{" "}
+                {experimentPack?.items.length ?? 0}{" "}
+                {experimentPack?.items.length === 1 ? "clip" : "clips"} ·{" "}
+                {completeCount} completed {completeCount === 1 ? "run" : "runs"}
+              </p>
+            </div>
+            <span className="status-tag ready">Open</span>
+          </div>
+          <Protocol experiment={openExperiment} />
+          {unfinished && (
+            <div className="notice unfinished-attempt" role="status">
+              <h3>Unfinished attempt</h3>
+              <p>
+                {unfinished.participant} has an incomplete run. Discard this
+                attempt and its responses before starting a new participant or
+                closing the experiment.
+              </p>
+              <button
+                className="secondary"
+                disabled={!!busy}
+                onClick={() =>
+                  void perform("discard", async () => {
+                    await api(`/sessions/${unfinished.id}/discard`, "POST");
+                    setParticipant("");
+                    setNotice(
+                      "The unfinished attempt was discarded. You can start a new participant.",
+                    );
+                  })
+                }
+              >
+                {busy === "discard" ? "Discarding…" : "Discard attempt"}
+              </button>
+            </div>
+          )}
+          <form
+            className="launch-form inline-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (unfinished) return;
+              void perform(
+                "session",
+                async () => {
+                  const session = await api<SessionView>("/sessions", "POST", {
+                    experiment_id: openExperiment.id,
+                    participant: participant.trim(),
+                  });
+                  onStart(session);
+                },
+                false,
+              );
+            }}
+          >
+            <Field
+              label="Participant name"
+              hint={
+                hasRun
+                  ? "This name already has a run. Check that you have entered the next participant’s name."
+                  : "Enter the name to associate with this run."
+              }
+            >
+              <input
+                required
+                maxLength={80}
+                autoComplete="off"
+                disabled={!!unfinished}
+                value={participant}
+                onChange={(event) => setParticipant(event.target.value)}
+                placeholder="Participant name"
+              />
+            </Field>
+            <button disabled={!!busy || !!unfinished || !participant.trim()}>
+              {busy === "session"
+                ? "Starting…"
+                : completeCount > 0
+                  ? "Run again"
+                  : "Start collecting"}
+            </button>
+          </form>
+          <div className="form-actions">
+            {!closing ? (
+              <button
+                className="link-button"
+                disabled={!!busy || !!unfinished}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setClosing(true);
+                }}
+              >
+                Close experiment
+              </button>
+            ) : (
+              <div
+                className="confirmation"
+                role="group"
+                aria-label="Close experiment confirmation"
+              >
+                <p>
+                  Close {openExperiment.name}? Its data will remain available,
+                  and no new participant runs can be started.
+                </p>
+                <div className="actions">
+                  <button
+                    className="danger"
+                    disabled={!!busy || !!unfinished}
+                    onClick={() =>
+                      void perform("close", async () => {
+                        await api(
+                          `/experiments/${openExperiment.id}/close`,
+                          "POST",
+                        );
+                        setClosing(false);
+                        setParticipant("");
+                        setExperimentName(
+                          `Experiment ${catalog.experiments.length + 1}`,
+                        );
+                        setNotice(
+                          `${openExperiment.name} is closed. Its results are available in Data.`,
+                        );
+                      })
+                    }
+                  >
+                    {busy === "close" ? "Closing…" : "Close experiment"}
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={!!busy}
+                    onClick={() => setClosing(false)}
+                  >
+                    Keep open
+                  </button>
+                </div>
+              </div>
+            )}
+            {deleteTarget?.kind === "experiment" &&
+            deleteTarget.id === openExperiment.id ? (
+              <DeleteConfirmation
+                kind="experiment"
+                name={openExperiment.name}
+                description="This permanently deletes the experiment, all participant runs, and their responses. Audio files, reference scores, and model scores are kept."
+                busy={!!busy}
+                deleting={busy === `delete-experiment-${openExperiment.id}`}
+                onDelete={() => deleteExperiment(openExperiment)}
+                onCancel={() => setDeleteTarget(null)}
+              />
+            ) : (
+              <button
+                className="link-button"
+                disabled={!!busy}
+                onClick={() => {
+                  setClosing(false);
+                  setDeleteTarget({
+                    kind: "experiment",
+                    id: openExperiment.id,
+                  });
+                }}
+              >
+                Delete experiment
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section aria-labelledby="new-experiment-heading">
+          <div className="section-heading">
+            <div>
+              <h2 id="new-experiment-heading">Open an experiment</h2>
+              <p>
+                Choose a prepared Audio Pack. These settings stay fixed once the
+                experiment opens.
+              </p>
+            </div>
+          </div>
+          {!readyPacks.length && (
+            <p className="empty">
+              {preparing
+                ? "Your Audio Pack is preparing. You can open an experiment when it is ready."
+                : "Create and prepare an Audio Pack above to get started."}
+            </p>
+          )}
+          <form
+            ref={experimentForm}
+            className="narrow"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void perform("experiment", async () => {
+                const experiment = await api<Experiment>(
+                  "/experiments",
+                  "POST",
+                  {
+                    name: experimentName.trim(),
+                    pack_id: selectedPackId,
+                    instructions,
+                    scale,
+                    order,
+                    max_plays: maxPlays,
+                  },
+                );
+                setParticipant("");
+                setNotice(
+                  `${experiment.name} is open. Enter a participant name to begin.`,
+                );
+              });
+            }}
+          >
+            <fieldset
+              disabled={!!busy || !readyPacks.length}
+              className="plain-fieldset"
+            >
+              <div className="fields two">
+                <Field label="Experiment name">
+                  <input
+                    required
+                    maxLength={100}
+                    value={experimentName}
+                    onChange={(event) => setExperimentName(event.target.value)}
+                  />
+                </Field>
+                <Field label="Audio Pack">
+                  <select
+                    required
+                    value={selectedPackId}
+                    onChange={(event) => setPackId(event.target.value)}
+                  >
+                    <option value="">Select a ready pack</option>
+                    {readyPacks.map((pack) => (
+                      <option key={pack.id} value={pack.id}>
+                        {pack.name} · {pack.items.length}{" "}
+                        {pack.items.length === 1 ? "clip" : "clips"}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <p className="protocol-preview">
+                {scale.minimum}–{scale.maximum} ratings ·{" "}
+                {order === "random" ? "Random clip order" : "Pack order"} ·{" "}
+                {maxPlays === 1
+                  ? "One listen per clip"
+                  : `${maxPlays} listens per clip`}
+              </p>
+              <details className="secondary-details">
+                <summary>Edit participant instructions and protocol</summary>
+                <Field label="Participant instructions">
+                  <textarea
+                    required
+                    rows={3}
+                    value={instructions}
+                    onChange={(event) => setInstructions(event.target.value)}
+                  />
+                </Field>
+                <fieldset>
+                  <legend>Rating scale</legend>
+                  <ScaleFields value={scale} onChange={setScale} />
+                </fieldset>
+                <div className="fields two">
+                  <Field label="Clip order">
+                    <select
+                      value={order}
+                      onChange={(event) =>
+                        setOrder(event.target.value as "random" | "fixed")
+                      }
+                    >
+                      <option value="random">Random per participant</option>
+                      <option value="fixed">Pack order</option>
+                    </select>
+                  </Field>
+                  <Field label="Listens per clip">
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={10}
+                      value={maxPlays}
+                      onChange={(event) =>
+                        setMaxPlays(Number(event.target.value))
+                      }
+                    />
+                  </Field>
+                </div>
+              </details>
+              <button disabled={!selectedPackId || !experimentName.trim()}>
+                {busy === "experiment" ? "Opening…" : "Open experiment"}
+              </button>
+            </fieldset>
+          </form>
+        </section>
+      )}
+
       {closedExperiments.length > 0 && (
         <section
           className="experiment-history"
@@ -1074,15 +1199,42 @@ export function Setup({
                     {pack?.items.length === 1 ? "clip" : "clips"}
                   </p>
                   <Protocol experiment={experiment} />
-                  {!openExperiment && (
-                    <button
-                      className="secondary"
-                      disabled={!!busy}
-                      onClick={() => copyExperiment(experiment)}
-                    >
-                      Copy settings for next experiment
-                    </button>
-                  )}
+                  <div className="form-actions">
+                    {!openExperiment && (
+                      <button
+                        className="secondary"
+                        disabled={!!busy}
+                        onClick={() => copyExperiment(experiment)}
+                      >
+                        Copy settings for next experiment
+                      </button>
+                    )}
+                    {deleteTarget?.kind === "experiment" &&
+                    deleteTarget.id === experiment.id ? (
+                      <DeleteConfirmation
+                        kind="experiment"
+                        name={experiment.name}
+                        description="This permanently deletes the experiment, all participant runs, and their responses. Audio files, reference scores, and model scores are kept."
+                        busy={!!busy}
+                        deleting={busy === `delete-experiment-${experiment.id}`}
+                        onDelete={() => deleteExperiment(experiment)}
+                        onCancel={() => setDeleteTarget(null)}
+                      />
+                    ) : (
+                      <button
+                        className="link-button"
+                        disabled={!!busy}
+                        onClick={() =>
+                          setDeleteTarget({
+                            kind: "experiment",
+                            id: experiment.id,
+                          })
+                        }
+                      >
+                        Delete experiment
+                      </button>
+                    )}
+                  </div>
                 </details>
               );
             })}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
 import { Field } from "./components";
 import {
@@ -6,13 +6,18 @@ import {
   type Analysis,
   type Catalog,
   type Experiment,
-  type Row,
-  type VAD,
+  type Clip,
 } from "./types";
-import { VadChart, score, type ChartSeries } from "./VadChart";
+import {
+  VadChart,
+  Marker,
+  score,
+  seriesColor,
+  type ChartSeries,
+} from "./VadChart";
 
 const models = [
-  ["wav2vec2", "audEERING"],
+  ["wav2vec2", "AudEERING"],
   ["wavlm", "Odyssey"],
   ["whisper", "Whisper"],
 ] as const;
@@ -42,39 +47,141 @@ function initialExperiment(experiments: Experiment[]) {
   );
 }
 
-function mean(rows: Row[]): VAD | null {
-  if (!rows.length) return null;
-  return Object.fromEntries(
-    dimensions.map((dimension) => [
-      dimension,
-      rows.reduce((sum, row) => sum + row[dimension], 0) / rows.length,
-    ]),
-  ) as VAD;
+function clipName(clip: Clip) {
+  return clip.name || clip.source_id.split(/[\\/]/).at(-1) || clip.source_id;
 }
 
-function ScoreCell({
-  value,
-  precise = false,
-}: {
-  value: number | undefined;
-  precise?: boolean;
-}) {
-  const text =
-    value === undefined || !Number.isFinite(value)
-      ? "Not collected"
-      : precise
-        ? String(value)
-        : score(value);
+function ScoreCell({ value }: { value: number | undefined }) {
   return (
     <td>
-      <span title={value === undefined ? undefined : String(value)}>
-        {text}
-      </span>
+      {score(value)}
       {value !== undefined && (value < 0 || value > 1) && (
         <small className="score-outside">Outside 0–1</small>
       )}
     </td>
   );
+}
+
+function ClipTitle({
+  clip,
+  onRename,
+}: {
+  clip: Clip;
+  onRename: (name: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(clipName(clip));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (!editing && wasEditing.current) renameButton.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+
+  async function save() {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const updated = await api<{ name: string }>(
+        `/audio/${encodeURIComponent(clip.id)}`,
+        "PATCH",
+        { name: name.trim() },
+      );
+      onRename(updated.name);
+      setEditing(false);
+    } catch (problem) {
+      setError(message(problem));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return editing ? (
+    <form
+      className="rename-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <h2 id="clip-title" className="sr-only">
+        Rename {clipName(clip)}
+      </h2>
+      <Field label="Audio title">
+        <input
+          autoFocus
+          required
+          maxLength={200}
+          value={name}
+          disabled={saving}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !saving) setEditing(false);
+          }}
+        />
+      </Field>
+      <div className="actions">
+        <button disabled={saving || !name.trim()}>
+          {saving ? "Saving…" : "Save title"}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={saving}
+          onClick={() => setEditing(false)}
+        >
+          Cancel
+        </button>
+      </div>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  ) : (
+    <h2 id="clip-title">
+      <button
+        ref={renameButton}
+        className="clip-title-button"
+        title="Click to rename"
+        aria-label={`Rename ${clipName(clip)}`}
+        onClick={() => {
+          setName(clipName(clip));
+          setError("");
+          setEditing(true);
+        }}
+      >
+        {clipName(clip)}
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z" />
+        </svg>
+      </button>
+    </h2>
+  );
+}
+
+const selectionKey = "study.hidden-scores";
+function savedSelections(): Record<string, string[]> {
+  try {
+    const parsed: unknown = JSON.parse(
+      localStorage.getItem(selectionKey) || "{}",
+    );
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        ([, value]) =>
+          Array.isArray(value) &&
+          value.every((item) => typeof item === "string"),
+      ),
+    );
+  } catch {
+    return {};
+  }
 }
 
 export function Data({ catalog }: { catalog: Catalog }) {
@@ -84,8 +191,7 @@ export function Data({ catalog }: { catalog: Catalog }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [selectedClipId, setSelectedClipId] = useState("");
   const [search, setSearch] = useState("");
-  const [model, setModel] = useState("aggregate");
-  const [participant, setParticipant] = useState("aggregate");
+  const [hiddenScores, setHiddenScores] = useState(savedSelections);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -113,13 +219,6 @@ export function Data({ catalog }: { catalog: Catalog }) {
       .then((value) => {
         if (!current) return;
         setAnalysis(value);
-        setParticipant((selected) =>
-          value.available_raters.some(
-            (rater) => rater.kind === "participant" && rater.rater === selected,
-          )
-            ? selected
-            : "aggregate",
-        );
       })
       .catch((reason) => {
         if (current) setError(message(reason));
@@ -132,11 +231,20 @@ export function Data({ catalog }: { catalog: Catalog }) {
     };
   }, [experimentId, refresh]);
 
-  const participants =
+  const participants = (
     analysis?.available_raters.filter(
       (rater) => rater.kind === "participant",
-    ) || [];
+    ) || []
+  ).sort((left, right) =>
+    (analysis?.sessions[left.rater]?.csv_rater_id || left.label).localeCompare(
+      analysis?.sessions[right.rater]?.csv_rater_id || right.label,
+      undefined,
+      { numeric: true },
+    ),
+  );
   function participantName(id: string, fallback: string) {
+    const identity = analysis?.sessions[id]?.csv_rater_id;
+    if (identity) return identity;
     const person = participants.find((rater) => rater.rater === id);
     const label = person?.label || fallback;
     return participants.filter((rater) => rater.label === label).length > 1
@@ -145,43 +253,75 @@ export function Data({ catalog }: { catalog: Catalog }) {
   }
   const clips = analysis?.pack.clips || [];
   const visibleClips = clips.filter((clip) =>
-    clip.source_id.toLowerCase().includes(search.trim().toLowerCase()),
+    (clipName(clip) + " " + clip.source_id)
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
   );
   const selectedClip =
     visibleClips.find((clip) => clip.id === selectedClipId) || visibleClips[0];
   const clipRows =
     analysis?.rows.filter((row) => row.clip_id === selectedClip?.id) || [];
-  const modelRows = clipRows.filter(
-    (row) =>
-      row.kind === "model" &&
-      (model === "aggregate" || modelKey(row.label) === model),
-  );
-  const participantRows = clipRows.filter(
-    (row) =>
-      row.kind === "participant" &&
-      (participant === "aggregate" || row.rater === participant),
-  );
-  const modelLabel =
-    model === "aggregate"
-      ? `Model mean · ${modelRows.length}/3 models`
-      : models.find(([key]) => key === model)?.[1] || model;
-  const participantLabel =
-    participant === "aggregate"
-      ? `Participant mean · ${participantRows.length} ${participantRows.length === 1 ? "participant" : "participants"}`
-      : participantName(participant, "Participant");
-  const series: ChartSeries[] = [
+  const allSeries: ChartSeries[] = [
     {
       key: "reference",
-      label: "Ground truth",
+      kind: "reference",
+      label: "Ground Truth",
+      color: "#34443e",
       values: selectedClip?.reference.normalized || null,
     },
-    { key: "model", label: modelLabel, values: mean(modelRows) },
-    {
-      key: "participant",
-      label: participantLabel,
-      values: mean(participantRows),
-    },
+    ...models.map(([key, label], index) => ({
+      key,
+      kind: "model" as const,
+      label,
+      color: seriesColor(index),
+      values:
+        clipRows.find(
+          (row) => row.kind === "model" && modelKey(row.label) === key,
+        ) || null,
+    })),
+    ...participants.map((person, index) => ({
+      key: person.rater,
+      kind: "participant" as const,
+      label: participantName(person.rater, person.label),
+      color: seriesColor(index + models.length),
+      values:
+        clipRows.find(
+          (row) => row.kind === "participant" && row.rater === person.rater,
+        ) || null,
+    })),
   ];
+  const clipSelectionKey = `${experimentId}:${selectedClip?.id}`;
+  const hidden = hiddenScores[clipSelectionKey] || [];
+  const series = allSeries.filter((item) => !hidden.includes(item.key));
+  function selectScores(next: string[]) {
+    setHiddenScores((previous) => {
+      const updated = { ...previous, [clipSelectionKey]: next };
+      try {
+        localStorage.setItem(selectionKey, JSON.stringify(updated));
+      } catch {
+        /* Selections still work for this visit. */
+      }
+      return updated;
+    });
+  }
+  function renameClip(name: string) {
+    setAnalysis((previous) =>
+      previous
+        ? {
+            ...previous,
+            pack: {
+              ...previous.pack,
+              clips: previous.pack.clips.map((clip) =>
+                clip.id === selectedClip?.id ? { ...clip, name } : clip,
+              ),
+            },
+          }
+        : previous,
+    );
+    // Keep the renamed recording visible when its old name was the search term.
+    setSelectedClipId(selectedClip?.id || "");
+    setSearch("");
+  }
 
   return (
     <>
@@ -240,7 +380,7 @@ export function Data({ catalog }: { catalog: Catalog }) {
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search filenames"
+                placeholder="Search audio titles"
               />
             </Field>
             <ul className="audio-list">
@@ -258,9 +398,7 @@ export function Data({ catalog }: { catalog: Catalog }) {
                       aria-pressed={clip.id === selectedClip?.id}
                       onClick={() => setSelectedClipId(clip.id)}
                     >
-                      <strong>
-                        {clip.source_id.split(/[\\/]/).at(-1) || clip.source_id}
-                      </strong>
+                      <strong>{clipName(clip)}</strong>
                       <small>
                         {clip.duration.toFixed(1)} sec · {humans}{" "}
                         {humans === 1 ? "participant" : "participants"}
@@ -282,10 +420,11 @@ export function Data({ catalog }: { catalog: Catalog }) {
             <article className="clip-detail" aria-labelledby="clip-title">
               <div className="clip-heading">
                 <div>
-                  <h2 id="clip-title">
-                    {selectedClip.source_id.split(/[\\/]/).at(-1) ||
-                      selectedClip.source_id}
-                  </h2>
+                  <ClipTitle
+                    key={selectedClip.id}
+                    clip={selectedClip}
+                    onRename={renameClip}
+                  />
                   <p>
                     {selectedClip.duration.toFixed(1)} seconds ·{" "}
                     {analysis.pack.name}
@@ -296,38 +435,70 @@ export function Data({ catalog }: { catalog: Catalog }) {
                   controls
                   preload="metadata"
                   src={`/api/audio/${encodeURIComponent(selectedClip.id)}`}
-                  aria-label={`Listen to ${selectedClip.source_id}`}
+                  aria-label={`Listen to ${clipName(selectedClip)}`}
                 />
               </div>
-              <div className="comparison-controls">
-                <Field label="Models">
-                  <select
-                    value={model}
-                    onChange={(event) => setModel(event.target.value)}
-                  >
-                    <option value="aggregate">All models · mean</option>
-                    {models.map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Participants">
-                  <select
-                    value={participant}
-                    onChange={(event) => setParticipant(event.target.value)}
-                  >
-                    <option value="aggregate">All participants · mean</option>
-                    {participants.map((person) => (
-                      <option key={person.rater} value={person.rater}>
-                        {participantName(person.rater, person.label)}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+              <div className="score-comparison">
+                <fieldset className="score-selector plain-fieldset">
+                  <legend>Scores</legend>
+                  <div className="score-selection-actions">
+                    <button
+                      className="link-button"
+                      onClick={() => selectScores([])}
+                    >
+                      Select all
+                    </button>
+                    <button
+                      className="link-button"
+                      onClick={() =>
+                        selectScores(allSeries.map((item) => item.key))
+                      }
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                  {allSeries.map((item) => (
+                    <label key={item.key} className="score-option">
+                      <input
+                        type="checkbox"
+                        checked={!hidden.includes(item.key)}
+                        onChange={(event) =>
+                          selectScores(
+                            event.target.checked
+                              ? hidden.filter((key) => key !== item.key)
+                              : [...hidden, item.key],
+                          )
+                        }
+                      />
+                      <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 20 20"
+                        aria-hidden="true"
+                      >
+                        <Marker
+                          kind={item.kind}
+                          color={item.color}
+                          x={10}
+                          y={10}
+                        />
+                      </svg>
+                      <span>
+                        {item.label}
+                        {!item.values && <small>Not collected</small>}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+                {series.length ? (
+                  <VadChart series={series} />
+                ) : (
+                  <p className="empty score-empty" role="status">
+                    No scores selected. Choose a score to display it on the
+                    graph.
+                  </p>
+                )}
               </div>
-              <VadChart series={series} />
               <div className="table-wrap score-table">
                 <table>
                   <caption>Normalized scores · rounded to 3 decimals</caption>
@@ -342,6 +513,11 @@ export function Data({ catalog }: { catalog: Catalog }) {
                     </tr>
                   </thead>
                   <tbody>
+                    {series.length === 0 && (
+                      <tr>
+                        <td colSpan={4}>No scores selected.</td>
+                      </tr>
+                    )}
                     {series.map(({ key, label, values }) => (
                       <tr key={key}>
                         <th scope="row">{label}</th>
@@ -357,17 +533,11 @@ export function Data({ catalog }: { catalog: Catalog }) {
                 </table>
               </div>
               <p className="chart-caption">
-                Means use the available scores for this recording. Only
-                completed participant sessions are included.
+                Only completed participant sessions are included.
               </p>
-              {(!modelRows.length || !participantRows.length) && (
+              {!participants.length && (
                 <p className="data-status">
-                  {!modelRows.length &&
-                    "No scores are available for the selected model. "}
-                  {!participantRows.length &&
-                    (participants.length
-                      ? "No scores are available for the selected participant."
-                      : "Participant scores will appear after a session is completed.")}
+                  Participant scores will appear after a session is completed.
                 </p>
               )}
               <details className="individual-scores">
@@ -392,13 +562,12 @@ export function Data({ catalog }: { catalog: Catalog }) {
                           <ScoreCell
                             key={dimension}
                             value={selectedClip.reference.normalized[dimension]}
-                            precise
                           />
                         ))}
                         <td>
                           {dimensions
                             .map((dimension) =>
-                              String(selectedClip.reference.raw[dimension]),
+                              score(selectedClip.reference.raw[dimension]),
                             )
                             .join(" / ")}
                         </td>
@@ -414,16 +583,12 @@ export function Data({ catalog }: { catalog: Catalog }) {
                             </small>
                           </th>
                           {dimensions.map((dimension) => (
-                            <ScoreCell
-                              key={dimension}
-                              value={row[dimension]}
-                              precise
-                            />
+                            <ScoreCell key={dimension} value={row[dimension]} />
                           ))}
                           <td>
                             {dimensions
                               .map((dimension) =>
-                                String(row[`raw_${dimension}`]),
+                                score(row[`raw_${dimension}`]),
                               )
                               .join(" / ")}
                           </td>

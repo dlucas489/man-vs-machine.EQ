@@ -185,7 +185,7 @@ pre {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1.15rem 3rem;
+  padding: 0 3rem;
   background: white;
   border-bottom: 1px solid var(--border);
 }
@@ -194,21 +194,16 @@ pre {
   text-decoration: none;
   font-weight: 650;
   font-size: 1.1rem;
-  letter-spacing: -0.015em;
-}
-.app-header > span {
-  font-size: 0.8rem;
-  color: var(--muted);
+  letter-spacing: 0.025em;
+  line-height: 1.35;
 }
 nav {
   display: flex;
   gap: 2rem;
-  padding: 0 3rem;
-  background: white;
-  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
 }
 nav a {
-  padding: 0.85rem 0.25rem;
+  padding: 1.25rem 0.25rem;
   text-decoration: none;
   color: var(--muted);
   border-bottom: 2px solid transparent;
@@ -552,34 +547,88 @@ button.audio-list-item[aria-pressed="true"] {
   min-width: 180px;
   height: 38px;
 }
-.comparison-controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
+.clip-title-button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  min-height: 32px;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.comparison-controls .field {
-  margin-bottom: 1.2rem;
+.clip-title-button:hover:not(:disabled) {
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.clip-title-button svg {
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.rename-form {
+  margin-bottom: 1rem;
+}
+.rename-form .field {
+  margin-bottom: 0.5rem;
+}
+.rename-form .error {
+  margin-top: 0.75rem;
+}
+.rename-form button {
+  font-size: 0.8rem;
+  min-height: 36px;
+}
+.score-comparison {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.score-selector legend {
+  padding: 0;
+  margin-bottom: 0.3rem;
+}
+.score-selection-actions {
+  display: flex;
+  gap: 0.8rem;
+}
+.score-selection-actions .link-button {
+  font-size: 0.75rem;
+}
+.score-option {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 38px;
+  padding: 0.3rem 0;
+  font-size: 0.82rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.score-option svg {
+  flex: 0 0 auto;
+}
+.score-option:hover {
+  color: var(--accent);
+}
+.score-option small {
+  font-size: 0.7rem;
+}
+.score-empty {
+  padding: 3rem 1rem;
 }
 .vad-figure {
   margin: 0;
+  min-width: 0;
 }
-.chart-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  list-style: none;
-  padding: 0;
-  margin: 0 0 0.7rem;
-  gap: 0.4rem 1rem;
-}
-.legend-item {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.78rem;
-}
-.legend-item svg {
-  flex: 0 0 auto;
+.chart-scroll {
+  overflow-x: auto;
+  scrollbar-color: #a8b9ae transparent;
+  scrollbar-width: thin;
 }
 .vad-chart {
   display: block;
@@ -933,16 +982,15 @@ button.audio-list-item[aria-pressed="true"] {
 }
 @media (max-width: 760px) {
   .app-header {
-    padding: 1rem 1.25rem;
-    flex-wrap: wrap;
-    gap: 0.25rem;
+    padding: 0 1.25rem;
+    gap: 1rem;
   }
-  .app-header > span {
-    display: none;
+  .app-name {
+    font-size: 0.9rem;
   }
   nav {
-    padding: 0 1.25rem;
-    gap: 1.6rem;
+    gap: 0.8rem;
+    font-size: 0.875rem;
   }
   .workspace {
     padding: 1.5rem 1.25rem;
@@ -973,14 +1021,15 @@ button.audio-list-item[aria-pressed="true"] {
   .clip-detail {
     padding: 1rem;
   }
-  .comparison-controls {
-    gap: 0.7rem;
+  .score-comparison {
+    grid-template-columns: 1fr;
+    gap: 0;
   }
-  .chart-legend {
-    gap: 0.35rem 0.7rem;
+  .score-selector {
+    margin-bottom: 1rem;
   }
-  .legend-item {
-    font-size: 0.72rem;
+  .score-option {
+    width: fit-content;
   }
   .score-table th,
   .score-table td {
@@ -1105,5 +1154,23 @@ button.audio-list-item[aria-pressed="true"] {
   *::after {
     scroll-behavior: auto !important;
     transition: none !important;
+  }
+}
+
+.pack-delete-confirmation > td {
+  grid-column: 1 / -1;
+}
+@media (max-width: 420px) {
+  .app-header {
+    padding: 0 0.8rem;
+    gap: 0.6rem;
+  }
+  .app-name {
+    font-size: 0.8rem;
+    max-width: 140px;
+  }
+  nav {
+    gap: 0.55rem;
+    font-size: 0.8rem;
   }
 }

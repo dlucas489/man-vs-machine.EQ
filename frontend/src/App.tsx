@@ -42,7 +42,7 @@ export default function App() {
             window.history.replaceState(null, "", "#collect");
             if (!cancelled) setRoute("collect");
           } else {
-            await api(`/sessions/${previous}/discard`, "POST");
+            if (saved) await api(`/sessions/${previous}/discard`, "POST");
             sessionStorage.removeItem(activeKey);
             if (!cancelled) setInterrupted(true);
             window.history.replaceState(null, "", "#setup");
@@ -140,22 +140,19 @@ export default function App() {
   return (
     <>
       <header className="app-header">
-        <a className="app-name" href="#data">
-          Speech emotion study
-        </a>
-        <span>Research workspace</span>
+        <div className="app-name">SPEECH EMOTION STUDY</div>
+        <nav aria-label="Study navigation">
+          {(["setup", "collect", "data"] as const).map((item) => (
+            <a
+              key={item}
+              href={`#${item}`}
+              aria-current={route === item ? "page" : undefined}
+            >
+              {item[0].toUpperCase() + item.slice(1)}
+            </a>
+          ))}
+        </nav>
       </header>
-      <nav aria-label="Study navigation">
-        {(["data", "setup", "collect"] as const).map((item) => (
-          <a
-            key={item}
-            href={`#${item}`}
-            aria-current={route === item ? "page" : undefined}
-          >
-            {item[0].toUpperCase() + item.slice(1)}
-          </a>
-        ))}
-      </nav>
       <main className="workspace">
         {error && (
           <div className="error" role="alert">

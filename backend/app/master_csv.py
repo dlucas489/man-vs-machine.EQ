@@ -67,7 +67,7 @@ def master_table(records):
         source = (reference or {}).get("source_id", clip["id"])
         row = {
             "clip_id": clip["id"],
-            "audio_name": source,
+            "audio_name": clip.get("name") or source,
             "audio_path": clip["file"],
             "sha256": clip["sha256"],
             "duration_seconds": clip["duration"],

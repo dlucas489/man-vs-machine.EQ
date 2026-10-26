@@ -105,6 +105,23 @@ def close_experiment(experiment_id):
     return experiment
 
 
+def delete_experiment(experiment_id):
+    with store.writing():
+        records = store.records()
+        records[("experiments", experiment_id)]
+        session_ids = {
+            value["id"] for (kind, _), value in records.items()
+            if kind == "sessions" and value["experiment_id"] == experiment_id
+        }
+        # Persist dependent removals before their parent, so an interrupted write
+        # cannot leave a rating or session pointing to a missing experiment.
+        remove_sessions(records, session_ids)
+        store.persist(records)
+        del records[("experiments", experiment_id)]
+        store.persist(records)
+    return {"deleted": experiment_id}
+
+
 def create_session(request):
     with store.writing():
         records = store.records()

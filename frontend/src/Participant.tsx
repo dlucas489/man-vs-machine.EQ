@@ -309,7 +309,9 @@ export function Participant({
                           }))
                         }
                       />
-                      <span>{choice}</span>
+                      <span>
+                        {Number.isInteger(choice) ? choice : choice.toFixed(3)}
+                      </span>
                     </label>
                   ))}
                 </div>

@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from app import analysis, inference, storage, studies, worker
+from fastapi.testclient import TestClient
+
+from app import analysis, catalog, inference, main, storage, studies, worker
 from app.schemas import ExperimentInput, RatingInput, RunInput, SessionInput
 from app.storage import Store
 
@@ -20,7 +22,7 @@ class StudyTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         self.store = Store(root / "data", root / "runtime")
-        for module in (studies, analysis, inference, worker):
+        for module in (studies, analysis, catalog, inference, main, worker):
             patcher = patch.object(module, "store", self.store)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -205,6 +207,99 @@ class StudyTests(unittest.TestCase):
         status.assert_not_called()
         start.assert_not_called()
         self.assertEqual(result["preparation"], {"status": "ready", "completed": 3, "total": 3})
+
+    def test_prepare_route_and_delete_routes_use_current_lifecycle(self):
+        client = TestClient(main.app)
+        with patch.object(inference, "model_status") as status:
+            prepared = client.post("/api/packs/pack-1/prepare")
+        status.assert_not_called()
+        self.assertEqual(prepared.status_code, 200)
+        self.assertEqual(prepared.json()["preparation"]["status"], "ready")
+        experiment = self.open()
+        blocked = client.delete("/api/packs/pack-1")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn(experiment["name"], blocked.json()["detail"])
+        self.assertEqual(client.delete(f"/api/experiments/{experiment['id']}").status_code, 200)
+        self.assertEqual(client.delete("/api/packs/pack-1").json(), {"deleted": "pack-1"})
+
+    def test_delete_experiment_removes_its_responses_and_keeps_other_studies(self):
+        experiment = self.open()
+        self.complete(self.start(experiment))
+        studies.close_experiment(experiment["id"])
+        other = self.open()
+        self.complete(self.start(other))
+        self.answer(self.start(other), 0)
+        before = self.store.records()
+        removed_sessions = {
+            record["id"] for (kind, _), record in before.items()
+            if kind == "sessions" and record["experiment_id"] == other["id"]
+        }
+        studies.delete_experiment(other["id"])
+        expected = {
+            key: record for key, record in before.items()
+            if key != ("experiments", other["id"])
+            and not (key[0] == "sessions" and record["id"] in removed_sessions)
+            and not (key[0] == "participants" and record["session_id"] in removed_sessions)
+        }
+        self.assertEqual(self.store.records(), expected)
+        self.assertEqual(len(analysis.comparison(experiment["id"])["rows"]), 8)
+        self.assertEqual(self.open()["status"], "open")
+
+    def test_delete_pack_preserves_shared_audio_and_scores(self):
+        pack = self.store.get("packs", "pack-1")
+        self.store.save("packs", {**pack, "id": "pack-subset", "parent_pack_id": pack["id"]})
+        self.store.save("runs", {
+            "id": "run-finished", "pack_id": pack["id"], "created_at": "2026-01-02",
+            "models": list(inference.MODELS), "status": "completed", "errors": [], "results": [],
+        })
+        before = self.store.records()
+        catalog.delete_pack(pack["id"])
+        self.assertEqual(self.store.records(), {
+            key: record for key, record in before.items()
+            if key not in (("packs", pack["id"]), ("runs", "run-finished"))
+        })
+        self.assertEqual(inference.prepare_pack("pack-subset")["preparation"]["status"], "ready")
+
+    def test_delete_pack_waits_for_live_preparation_but_cleans_interrupted_runs(self):
+        run = {
+            "id": "run-current", "pack_id": "pack-1", "created_at": "2026-01-02",
+            "models": list(inference.MODELS), "status": "running", "pid": os.getpid(),
+            "errors": [], "results": [],
+        }
+        self.store.save("runs", run)
+        before = self.store.records()
+        with self.assertRaisesRegex(ValueError, "finish preparing"):
+            catalog.delete_pack("pack-1")
+        self.assertEqual(self.store.records(), before)
+        run.pop("pid")
+        self.store.save("runs", run)
+        catalog.delete_pack("pack-1")
+        self.assertEqual(self.store.list("runs"), [])
+        self.assertEqual(self.store.list("packs"), [])
+
+    def test_interrupted_experiment_deletion_keeps_parent_records_until_dependents_are_gone(self):
+        experiment = self.open()
+        self.complete(self.start(experiment))
+        real_write = storage.atomic_csv
+
+        def fail_second_clip(path, columns, rows):
+            if path.name == "clip-2.csv":
+                raise OSError("simulated disk failure")
+            return real_write(path, columns, rows)
+
+        with patch.object(storage, "atomic_csv", side_effect=fail_second_clip):
+            with self.assertRaises(OSError):
+                studies.delete_experiment(experiment["id"])
+        records = self.store.records()
+        for (kind, _), record in records.items():
+            if kind == "participants":
+                self.assertIn(("sessions", record["session_id"]), records)
+            if kind == "sessions":
+                self.assertIn(("experiments", record["experiment_id"]), records)
+        studies.delete_experiment(experiment["id"])
+        self.assertEqual(self.store.list("experiments"), [])
+        self.assertEqual(self.store.list("sessions"), [])
+        self.assertEqual(self.store.list("participants"), [])
 
     def test_prepare_failure_retains_pack_scores_and_retries_same_pack(self):
         records = self.store.records()
