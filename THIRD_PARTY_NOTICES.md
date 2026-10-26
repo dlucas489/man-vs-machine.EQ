@@ -1,6 +1,6 @@
 # Third-party materials
 
-Self-Assessment Manikin figures from https://github.com/robinsonkwame/self-assessment-manikin at revision `3454c9d0fa59f5c015d9a171b954b2fdf916697d`. Figures are displayed as five visual anchors alongside the experiment's configurable numerical scale.
+Self-Assessment Manikin figures from https://github.com/robinsonkwame/self-assessment-manikin. Figures are displayed as visual anchors.
 
 Bradley, M. M. & Lang, P. J. (1994). Measuring emotion: The self-assessment manikin and the semantic differential. https://doi.org/10.1016/0005-7916(94)90063-9
 
@@ -28,8 +28,8 @@ SOFTWARE.
 
 ## LibriSpeech demo audio
 
-The ten bundled demo recordings are excerpts of the LibriSpeech dev-clean corpus, prepared by Vassil Panayotov, Guoguo Chen, Daniel Povey, and Sanjeev Khudanpur from LibriVox audiobook recordings. Source: https://www.openslr.org/12/ and https://www.openslr.org/resources/12/dev-clean.tar.gz.
+The ten bundled demo recordings are from: https://www.openslr.org/12/ and https://www.openslr.org/resources/12/dev-clean.tar.gz.
 
 Licensed under Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/.
 
-Complete FLAC utterances were decoded to mono 16 kHz PCM16 WAV without segmentation or truncation. Original archive paths are recorded in each clip's provenance. The illustrative VAD reference ratings were added solely for the demo and were not supplied by the original corpus. See `data/audio/DEMO.md` for clip identifiers.
+The  VAD reference ratings were added solely for the demo and have no basis. 

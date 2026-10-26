@@ -1,9 +1,4 @@
-"""Thin adapters around the publishers' model implementations.
-
-Sources and output orders are documented in docs/models.md. No adapter truncates
-speech. Whisper uses the upstream encoder and regression heads directly so that
-feature tensors follow the selected device instead of upstream's hardcoded CUDA.
-"""
+# thin adapters
 
 import importlib.util
 

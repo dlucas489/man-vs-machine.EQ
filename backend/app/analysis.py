@@ -1,4 +1,4 @@
-"""One implementation of the comparisons used by the dashboard and exports."""
+# One implementation of the comparisons used by the dashboard and exports
 
 import numpy as np
 import pandas as pd

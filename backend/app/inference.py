@@ -1,4 +1,4 @@
-"""Run scheduling and metadata; heavy model imports stay in the worker."""
+# run scheduling. heavy model imports stay in the worker
 
 import importlib.util
 import os

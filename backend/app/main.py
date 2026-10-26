@@ -1,5 +1,3 @@
-"""Local API. Participant routes expose only the current trial and protocol."""
-
 from contextlib import asynccontextmanager
 from pathlib import Path
 

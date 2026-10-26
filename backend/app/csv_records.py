@@ -1,5 +1,4 @@
-"""Lossless CSV rows for nested record metadata, without opaque payload cells."""
-
+#mlossless csv rows
 import csv
 import math
 

@@ -1,7 +1,4 @@
-"""Import selected clips and reference labels from a CSV and approved source.
-
-Only the selected archive members are read; archives are never extracted to disk.
-"""
+# import clips and labels from CSV and approved source
 
 import csv
 import hashlib
