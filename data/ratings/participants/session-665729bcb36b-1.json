@@ -1,0 +1,25 @@
+{
+  "id": "session-665729bcb36b-1",
+  "session_id": "session-665729bcb36b",
+  "experiment_id": "experiment-4032a61fc22f",
+  "participant": "DEMO-01",
+  "sandbox": true,
+  "clip_id": "clip-a6e5accbca495e6834856257",
+  "position": 1,
+  "raw": {
+    "valence": 6.0,
+    "arousal": 5.0,
+    "dominance": 3.0
+  },
+  "normalized": {
+    "valence": 0.8333333333333334,
+    "arousal": 0.6666666666666666,
+    "dominance": 0.3333333333333333
+  },
+  "scale": {
+    "minimum": 1.0,
+    "maximum": 7.0,
+    "step": 1.0
+  },
+  "created_at": "2026-10-25T21:29:28.106013+00:00"
+}
