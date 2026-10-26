@@ -32,12 +32,12 @@ A run records the resolved checkpoint commit, upstream wrapper revision where ap
 
 ## Moving computation to another machine
 
-Install this project and its optional dependencies on the university machine or Colab, copy the permitted pack audio/manifests and references, and start a batch from the same interface, or run the already-created batch directly:
+Install this project and its optional dependencies on the university machine or Colab, copy the permitted audio and the complete `data/ratings/` CSV folder, and start a batch from the same interface, or run the already-created batch directly:
 
 ```sh
 .venv/bin/python -m app.worker RUN_ID
 ```
 
-Do not run the same batch ID concurrently. Copy the resulting `data/ratings/models/` records back into the collection workspace before restarting its app. Audio checksums and configuration fingerprints make the results portable.
+Do not run the same batch ID concurrently. Run remote inference before participant collection, then return the complete updated `data/ratings/` CSV folder before restarting the collection app. The CSVs also contain session and pack metadata: do not overwrite a workspace that has collected newer participant responses. Audio checksums and configuration fingerprints preserve the identity of the results. No model weights need to be copied into Git.
 
 Review checkpoint license terms before use. Dataset access, model training-split evidence, and clip selection remain research decisions; the software records provenance but does not certify that a clip was excluded from a checkpoint's training data.

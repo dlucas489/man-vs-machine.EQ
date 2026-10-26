@@ -10,7 +10,7 @@ from threading import RLock
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .config import CATEGORIES, DATA, RUNTIME
+from .config import DATA, LEGACY_DIRECTORIES, RECORD_TYPES, RUNTIME
 from .csv_records import read_records, record_rows
 from .master_csv import master_table
 
@@ -54,13 +54,15 @@ class Store:
         with self.lock, (self.data / "ratings" / ".storage.lock").open("a+b") as lock:
             if os.name == "nt":
                 import msvcrt
-                lock.seek(0)
-                lock.write(b"0")
-                lock.flush()
+
+                if lock.seek(0, os.SEEK_END) == 0:
+                    lock.write(b"0")
+                    lock.flush()
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
             else:
                 import fcntl
+
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             try:
                 yield
@@ -76,7 +78,7 @@ class Store:
         for path in sorted(self.details.glob("*.csv")):
             for category, record in read_records(path):
                 key = (category, record["id"])
-                if category not in CATEGORIES or key in records:
+                if category not in RECORD_TYPES or key in records:
                     raise ValueError(f"Duplicate or unknown CSV record: {key}")
                 records[key] = record
         return records
@@ -85,24 +87,47 @@ class Store:
         return self.records()[(category, record_id)]
 
     def list(self, category):
-        return [record for (kind, _), record in sorted(self.records().items()) if kind == category]
+        return [
+            record
+            for (kind, _), record in sorted(self.records().items())
+            if kind == category
+        ]
 
     def assign_raters(self, records):
         """Keep P/D identities stable, including after sandbox records are cleared."""
-        experiments = [record for (kind, _), record in records.items() if kind == "experiments"]
-        sessions = sorted((record for (kind, _), record in records.items() if kind == "sessions"), key=lambda item: (item["created_at"], item["id"]))
+        experiments = [
+            record for (kind, _), record in records.items() if kind == "experiments"
+        ]
+        sessions = sorted(
+            (record for (kind, _), record in records.items() if kind == "sessions"),
+            key=lambda item: (item["created_at"], item["id"]),
+        )
+        assigned = [
+            session["csv_rater_id"] for session in sessions if "csv_rater_id" in session
+        ]
+        if len(assigned) != len(set(assigned)):
+            raise ValueError("Participant/demo column identities must be unique")
         for session in sessions:
             experiment = records[("experiments", session["experiment_id"])]
             prefix = "D" if session["sandbox"] else "P"
             counter = f"csv_next_{prefix}"
-            used = [int(item["csv_rater_id"][1:]) for item in sessions if item.get("csv_rater_id", "").startswith(prefix)]
-            next_id = max([item.get(counter, 1) for item in experiments] + [number + 1 for number in used])
+            used = [
+                int(item["csv_rater_id"][1:])
+                for item in sessions
+                if item.get("csv_rater_id", "").startswith(prefix)
+            ]
+            next_id = max(
+                [item.get(counter, 1) for item in experiments]
+                + [number + 1 for number in used]
+            )
             if "csv_rater_id" not in session:
                 session["csv_rater_id"] = f"{prefix}{next_id:02}"
                 experiment[counter] = next_id + 1
         for (kind, _), record in records.items():
             if kind == "participants":
-                record["csv_rater_id"] = records[("sessions", record["session_id"])]["csv_rater_id"]
+                record["csv_rater_id"] = records[("sessions", record["session_id"])][
+                    "csv_rater_id"
+                ]
 
     def location(self, category, record, records):
         if category == "clips":
@@ -112,9 +137,14 @@ class Store:
         elif category == "sessions":
             clip_id = record["order"][0]
         else:
-            pack = record if category == "packs" else records[("packs", record["pack_id"])]
+            pack = (
+                record if category == "packs" else records[("packs", record["pack_id"])]
+            )
             clip_id = pack["items"][0]["clip_id"]
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", clip_id) or ("clips", clip_id) not in records:
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]+", clip_id)
+            or ("clips", clip_id) not in records
+        ):
             raise ValueError(f"Missing or invalid clip for {category}: {record['id']}")
         return self.details / f"{clip_id}.csv"
 
@@ -122,7 +152,9 @@ class Store:
         self.assign_raters(records)
         grouped = {}
         for (category, _), record in sorted(records.items()):
-            grouped.setdefault(self.location(category, record, records), []).append((category, record))
+            grouped.setdefault(self.location(category, record, records), []).append(
+                (category, record)
+            )
         # Replace only changed detail files. Each file is a complete atomic record set.
         for path, values in grouped.items():
             if path.exists() and read_records(path) == values:
@@ -133,14 +165,22 @@ class Store:
         atomic_csv(self.master, columns, rows)
 
     def rebuild(self):
-        legacy = [path for directory in CATEGORIES.values() for path in (self.data / directory).glob("*.json")]
+        legacy = [
+            path
+            for directory in LEGACY_DIRECTORIES.values()
+            for path in (self.data / directory).glob("*.json")
+        ]
         if legacy:
-            raise ValueError("Legacy JSON data found. Stop collection and run: python -m app.migrate_csv")
+            raise ValueError(
+                "Legacy JSON data found. Stop collection and run: python -m app.migrate_csv"
+            )
         with self.writing():
             self.persist(self.records())
 
     def save(self, category, value):
-        if category not in CATEGORIES or not re.fullmatch(r"[A-Za-z0-9_-]+", value["id"]):
+        if category not in RECORD_TYPES or not re.fullmatch(
+            r"[A-Za-z0-9_-]+", value["id"]
+        ):
             raise ValueError("Invalid CSV record identity")
         with self.writing():
             records = self.records()

@@ -1,4 +1,4 @@
-"""Immutable protocols, assigned orders, playback state, and participant ratings."""
+"""Current study settings, assigned orders, playback state, and participant ratings."""
 
 import math
 import random
@@ -10,14 +10,16 @@ from .storage import identifier, store, timestamp
 
 def create_experiment(request):
     store.get("packs", request.pack_id)
-    return store.save(
-        "experiments",
-        {
+    existing = store.list("experiments")
+    current = (
+        max(existing, key=lambda item: item["created_at"])
+        if existing
+        else {
             "id": identifier("experiment"),
             "created_at": timestamp(),
-            **request.model_dump(),
-        },
+        }
     )
+    return store.save("experiments", {**current, **request.model_dump()})
 
 
 def create_session(request):

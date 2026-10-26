@@ -2,11 +2,11 @@
 
 Ten complete LibriSpeech speech recordings for demonstrating the application while the study corpus is unavailable.
 
-**The VAD reference ratings are arbitrary illustrative values. They are not emotion annotations supplied by LibriSpeech, expert ratings, or evidence of model accuracy. Use this pack only with the separate demo experiment.**
+**The VAD reference ratings are arbitrary illustrative values. They are not emotion annotations supplied by LibriSpeech, expert ratings, or evidence of model accuracy. Use this pack only for demonstration, with sandbox sessions.**
 
 ## Use
 
-A fresh **DEMO-01** session is prepared in the current local workspace: refresh the app and open **Sessions & sandbox → DEMO-01 → Open session**. On another checkout, create a sandbox session for **Demo Experiment 1 — sandbox**. The default is one listen, three 1–7 SAM ratings, and submit/next. Sandbox responses are excluded from metrics until explicitly included in Review ratings.
+The completed **DEMO-01** session and all ten responses are included, with the stable master-table identity **D01**. To try the flow again, create another sandbox session for **Demo Experiment 1 — sandbox**; it receives **D02** (or the next unused demo identity). The default is one listen, three 1–7 SAM ratings, and submit/next. Sandbox responses are excluded from metrics until explicitly included in Review ratings.
 
 The model runner accepts all ten complete clips. They are mono PCM16 WAV at 16 kHz, 3.37–6.30 seconds each, and 46.355 seconds total. No audio is truncated or split.
 
@@ -38,7 +38,7 @@ The model runner accepts all ten complete clips. They are mono PCM16 WAV at 16 k
 - Audio Pack: `pack-101c095ce07c`
 - Experiment: `experiment-4032a61fc22f`
 
-Illustrative references are explicitly marked `annotation_kind: illustrative_demo`. Model predictions contain actual model outputs and are independent of these reference values. Neither the included clips nor the illustrative references should enter the eventual MSP-Podcast experiment.
+All scores and metadata are saved directly in `data/ratings/master.csv` and the ten `data/ratings/clips/*.csv` files. Illustrative reference rows are explicitly marked `annotation_kind [str] = illustrative_demo`. Model predictions contain actual model outputs and are independent of these reference values. Neither the included clips nor the illustrative references should enter the eventual MSP-Podcast experiment.
 
 ## Verified model outputs
 

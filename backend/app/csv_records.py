@@ -2,12 +2,17 @@
 
 import csv
 import math
+
+from .master_csv import MODEL_COLUMNS
 from urllib.parse import quote, unquote
 
 DIMENSIONS = ("valence", "arousal", "dominance")
 SCORE_FIELDS = {
     **{f"normalized/{name}": short for name, short in zip(DIMENSIONS, ("V", "A", "D"))},
-    **{f"raw/{name}": f"raw_{short}" for name, short in zip(DIMENSIONS, ("V", "A", "D"))},
+    **{
+        f"raw/{name}": f"raw_{short}"
+        for name, short in zip(DIMENSIONS, ("V", "A", "D"))
+    },
 }
 SCORE_PATHS = {column: path for path, column in SCORE_FIELDS.items()}
 
@@ -39,7 +44,13 @@ def flatten(value, path=""):
         return {f"{path} [float]": repr(value)}
     if isinstance(value, str):
         # A present empty string differs from a column absent on this record type.
-        return {f"{path} [str]": "\\0" if value == "" else "\\" + value if value.startswith("\\") else value}
+        return {
+            f"{path} [str]": (
+                "\\0"
+                if value == ""
+                else "\\" + value if value.startswith("\\") else value
+            )
+        }
     raise ValueError(f"Unsupported CSV value at {path}: {type(value).__name__}")
 
 
@@ -71,7 +82,9 @@ def inflate(row):
             if not math.isfinite(value):
                 raise ValueError(f"Invalid number in {path}")
         elif kind == "str":
-            value = "" if cell == "\\0" else cell[1:] if cell.startswith("\\\\") else cell
+            value = (
+                "" if cell == "\\0" else cell[1:] if cell.startswith("\\\\") else cell
+            )
         else:
             raise ValueError(f"Unknown CSV type: {kind}")
         parent = result
@@ -98,11 +111,30 @@ def record_rows(records):
     rows = []
     for category, record in records:
         row = {"record_type": category, **flatten(record)}
-        row["rater_id"] = record.get("csv_rater_id", record.get("model", ""))
+        row["rater_id"] = (
+            "Gtruth"
+            if category == "reference"
+            else record.get(
+                "csv_rater_id", MODEL_COLUMNS.get(record.get("model"), "NOT_APPLICABLE")
+            )
+        )
         row["status"] = "OK" if "normalized" in record else "NOT_APPLICABLE"
+        if record.get("outside_unit_interval"):
+            row["status"] = "OUT_OF_RANGE"
         for field in SCORE_PATHS:
             row.setdefault(field, "NOT_APPLICABLE")
         rows.append(row)
-    first = ["record_type", "id [str]", "rater_id", "status", "V", "A", "D", "raw_V", "raw_A", "raw_D"]
+    first = [
+        "record_type",
+        "id [str]",
+        "rater_id",
+        "status",
+        "V",
+        "A",
+        "D",
+        "raw_V",
+        "raw_A",
+        "raw_D",
+    ]
     columns = first + sorted({key for row in rows for key in row} - set(first))
     return columns, rows

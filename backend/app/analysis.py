@@ -163,9 +163,13 @@ def export_analysis(
     frame.to_csv(directory / "ratings.csv", index=False)
     pd.DataFrame(result["metrics"]).to_csv(directory / "metrics.csv", index=False)
     selection = {
-        "created_at": timestamp(), "experiment_id": experiment_id,
-        "pack_id": result["pack"]["id"], "include_sandbox": include_sandbox,
-        "kind": kind or "ALL", "rater": rater or "ALL", "clip_id": clip_id or "ALL",
+        "created_at": timestamp(),
+        "experiment_id": experiment_id,
+        "pack_id": result["pack"]["id"],
+        "include_sandbox": include_sandbox,
+        "kind": kind or "ALL",
+        "rater": rater or "ALL",
+        "clip_id": clip_id or "ALL",
     }
     atomic_csv(directory / "selection.csv", list(selection), [selection])
     fig, axes = plt.subplots(1, 3, figsize=(12, 4), layout="constrained")

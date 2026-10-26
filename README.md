@@ -21,22 +21,32 @@ Open http://127.0.0.1:5173. Both services bind to localhost. Stop both with Ctrl
 
 - `backend/app/`: import, experiment, collection, inference, and analysis modules.
 - `frontend/src/`: participant and researcher interfaces.
-- `data/audio/`: selected audio and Audio Pack manifests.
-- `data/experiments/`: protocols, assigned session orders, and exported analysis.
-- `data/ratings/`: reference annotations, participant responses, and model predictions.
+- `data/audio/files/`: selected audio recordings.
+- `data/ratings/master.csv`: one audio-first table of normalized reference, model, participant, and demo scores.
+- `data/ratings/clips/`: one detailed CSV per audio clip, including ratings and collection metadata.
 
-Research records are explicit JSON files. SQLite is a local, rebuildable index in `.runtime/`, not a second archive. Dataset access and redistribution must follow the supplied agreement.
+Research records are stored directly in CSV; no JSON research files or SQLite database are needed. Detailed clip CSVs supply the authoritative scores. The master table is refreshed after every save and rebuilt at startup. WAV files, detailed CSVs, and the master CSV belong in version control where dataset agreements permit sharing.
 
 ## Researcher workflow
 
 1. **Study setup:** import an Audio Pack from an approved source and a selected reference CSV.
-2. Save an experiment with the pack, instructions, scale, clip order, and replay policy.
+2. Save the current experiment settings: pack, instructions, scale, clip order, and replay policy. Saving again updates those settings.
 3. **Model predictions:** collect the three models' outputs before participant collection.
 4. Start sandbox sessions to review the flow; start real sessions with sandbox unchecked.
 5. **Review ratings:** filter by experiment, participant/model, and clip; listen and inspect records.
-6. Export tables and figures, or save a database snapshot. Version the saved files explicitly.
+6. Export tables and figures, or use the existing snapshot button for a ZIP of the CSV records. Version the saved files explicitly.
 
 See [data formats and collection procedure](docs/data.md) and [model setup and execution](docs/models.md).
+
+## Existing JSON workspaces
+
+The included demo has already been migrated: all ten WAVs, 30 model predictions, ten illustrative references, and the completed demo session with its ten responses are preserved. Stop the app before switching storage versions. If a separate data folder still contains the old JSON records, migrate it once after setup:
+
+```sh
+.venv/bin/python -m app.migrate_csv
+```
+
+Set `STUDY_DATA_DIR` first when using a separate folder. Migration verifies every original record and WAV checksum before removing old JSON files. A recovery archive remains locally in `.runtime/before-csv-migration.zip`. Normal startup refuses mixed JSON/CSV storage instead of ignoring collected responses.
 
 ## Development
 
