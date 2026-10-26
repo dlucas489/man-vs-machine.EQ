@@ -189,7 +189,7 @@ export default function App() {
             </a>
           </div>
         ) : (
-          <Data catalog={catalog} />
+          <Data catalog={catalog} reload={reload} />
         )}
       </main>
       <footer>Speech emotion study · Saved on this computer</footer>

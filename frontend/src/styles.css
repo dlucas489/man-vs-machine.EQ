@@ -547,7 +547,12 @@ button.audio-list-item[aria-pressed="true"] {
   min-width: 180px;
   height: 38px;
 }
-.clip-title-button {
+.editable-name {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+button.name-button {
   border: 0;
   background: transparent;
   color: inherit;
@@ -556,31 +561,60 @@ button.audio-list-item[aria-pressed="true"] {
   min-height: 32px;
   text-align: left;
   overflow-wrap: anywhere;
+  display: inline;
+  max-width: 100%;
+  text-decoration: underline dotted #aab9ae;
+  text-underline-offset: 0.2em;
 }
-.clip-title-button:hover:not(:disabled) {
+button.name-button:hover:not(:disabled) {
   color: var(--accent);
   background: transparent;
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
-.clip-title-button svg {
-  flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
+.name-editor {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
 }
-.rename-form {
-  margin-bottom: 1rem;
+.name-editor input {
+  width: 15rem;
+  max-width: 100%;
+  flex: 1 1 9rem;
+  padding: 0.35rem 0.5rem;
+  font-size: inherit;
+  font-weight: inherit;
 }
-.rename-form .field {
-  margin-bottom: 0.5rem;
-}
-.rename-form .error {
-  margin-top: 0.75rem;
-}
-.rename-form button {
+.name-editor button {
   font-size: 0.8rem;
   min-height: 36px;
+  flex: 0 0 auto;
+}
+button.name-save {
+  padding: 0.25rem 0.65rem;
+}
+.name-error {
+  display: block;
+  color: #8b3329;
+  font-size: 0.85rem;
+  font-weight: 400;
+  margin-top: 0.35rem;
+}
+.data-experiment-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin-bottom: 1rem;
+}
+.data-experiment-name h2 {
+  margin: 0;
+  min-width: 0;
+}
+.clip-heading > div {
+  min-width: 0;
 }
 .score-comparison {
   display: grid;
@@ -774,7 +808,7 @@ button.audio-list-item[aria-pressed="true"] {
 .experiment-history {
   margin-bottom: 0;
 }
-.experiment-history > details {
+.experiment-history > .closed-experiment {
   padding: 0.7rem 0;
   border-bottom: 1px solid var(--border);
 }

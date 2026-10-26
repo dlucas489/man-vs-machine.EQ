@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
-import { Field, ScaleFields, number } from "./components";
+import { EditableName, Field, ScaleFields, number } from "./components";
 import type {
   Catalog,
   Experiment,
@@ -88,10 +88,14 @@ function ClipList({
   pack,
   selected,
   onSelect,
+  onRename,
+  disabled,
 }: {
   pack: PackDetail;
   selected?: string[];
   onSelect?: (id: string, checked: boolean) => void;
+  onRename: (id: string, name: string) => Promise<void>;
+  disabled: boolean;
 }) {
   return (
     <div className="table-wrap">
@@ -115,6 +119,7 @@ function ClipList({
                 <td>
                   <input
                     type="checkbox"
+                    disabled={disabled}
                     aria-label={`Include ${clip.name || clip.source_id}`}
                     checked={selected?.includes(clip.id) ?? false}
                     onChange={(event) =>
@@ -123,7 +128,14 @@ function ClipList({
                   />
                 </td>
               )}
-              <th scope="row">{clip.name || clip.source_id}</th>
+              <th scope="row">
+                <EditableName
+                  value={clip.name || clip.source_id}
+                  label="Audio file name"
+                  disabled={disabled}
+                  onSave={(name) => onRename(clip.id, name)}
+                />
+              </th>
               <td>{clip.duration.toFixed(1)} s</td>
               <td>
                 {number(clip.reference.normalized.valence)} /{" "}
@@ -201,6 +213,10 @@ export function Setup({
   const [selectionPack, setSelectionPack] = useState<PackDetail | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [inspectedPack, setInspectedPack] = useState<PackDetail | null>(null);
+  const inspectedPackId = inspectedPack?.id;
+  const selectionPackId = creatingPack && packMethod === "selection"
+    ? selectionPack?.id
+    : undefined;
   const experimentForm = useRef<HTMLFormElement>(null);
   const packCreator = useRef<HTMLDivElement>(null);
   const reloadRef = useRef(reload);
@@ -218,6 +234,9 @@ export function Setup({
   const selectedPackId = readyPacks.some((pack) => pack.id === packId)
     ? packId
     : readyPacks[0]?.id || "";
+  const selectedExperimentPack = readyPacks.find(
+    (pack) => pack.id === selectedPackId,
+  );
   const experimentPack = catalog.packs.find(
     (pack) => pack.id === openExperiment?.pack_id,
   );
@@ -262,6 +281,33 @@ export function Setup({
     };
   }, [preparing]);
 
+  useEffect(() => {
+    const ids = [...new Set([inspectedPackId, selectionPackId])].filter(
+      (id): id is string => !!id,
+    );
+    if (!ids.length) return;
+    let cancelled = false;
+    for (const id of ids) {
+      void api<PackDetail>(`/packs/${encodeURIComponent(id)}`)
+        .then((pack) => {
+          if (cancelled) return;
+          setInspectedPack((current) =>
+            current?.id === id ? pack : current,
+          );
+          setSelectionPack((current) =>
+            current?.id === id ? pack : current,
+          );
+        })
+        .catch((problem) => {
+          if (!cancelled)
+            setError(`Audio Pack details could not refresh. ${message(problem)}`);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [catalog, inspectedPackId, selectionPackId]);
+
   async function perform(
     key: string,
     action: () => Promise<void>,
@@ -287,6 +333,57 @@ export function Setup({
     } finally {
       setBusy("");
     }
+  }
+
+  async function rename(
+    kind: "packs" | "experiments" | "audio",
+    id: string,
+    name: string,
+  ) {
+    setBusy(`rename-${kind}-${id}`);
+    setError("");
+    setNotice("");
+    try {
+      const updated = await api<{ name: string }>(
+        `/${kind}/${encodeURIComponent(id)}`,
+        "PATCH",
+        { name },
+      );
+      const updatePack = (pack: PackDetail | null): PackDetail | null => {
+        if (!pack) return pack;
+        if (kind === "packs" && pack.id === id)
+          return { ...pack, name: updated.name };
+        if (kind === "audio")
+          return {
+            ...pack,
+            clips: pack.clips.map((clip) =>
+              clip.id === id ? { ...clip, name: updated.name } : clip,
+            ),
+          };
+        return pack;
+      };
+      setInspectedPack(updatePack);
+      setSelectionPack(updatePack);
+      await reload();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function reopenExperiment(experiment: Experiment) {
+    if (openExperiment) return;
+    void perform(`reopen-${experiment.id}`, async () => {
+      await api(
+        `/experiments/${encodeURIComponent(experiment.id)}/reopen`,
+        "POST",
+      );
+      setClosing(false);
+      setDeleteTarget(null);
+      setParticipant("");
+      setNotice(
+        `${experiment.name} is open again. Previous runs are preserved, and you can collect new participant responses.`,
+      );
+    });
   }
 
   function startPackCreation(
@@ -456,7 +553,12 @@ export function Setup({
                     <Fragment key={pack.id}>
                       <tr role="row">
                         <th scope="row" role="rowheader">
-                          {pack.name}
+                          <EditableName
+                            value={pack.name}
+                            label="Audio Pack name"
+                            disabled={!!busy}
+                            onSave={(name) => rename("packs", pack.id, name)}
+                          />
                           <small>{pack.dataset}</small>
                         </th>
                         <td className="pack-count" role="cell">
@@ -585,7 +687,15 @@ export function Setup({
           <div className="pack-inspector">
             <div className="section-heading">
               <div>
-                <h3>{inspectedPack.name}</h3>
+                <h3>
+                  <EditableName
+                    key={inspectedPack.id}
+                    value={inspectedPack.name}
+                    label="Audio Pack name"
+                    disabled={!!busy}
+                    onSave={(name) => rename("packs", inspectedPack.id, name)}
+                  />
+                </h3>
                 <p>Reference ratings shown on the 0–1 scale.</p>
               </div>
               <button
@@ -596,7 +706,11 @@ export function Setup({
                 Use these clips in a new pack
               </button>
             </div>
-            <ClipList pack={inspectedPack} />
+            <ClipList
+              pack={inspectedPack}
+              disabled={!!busy}
+              onRename={(id, name) => rename("audio", id, name)}
+            />
           </div>
         )}
 
@@ -793,6 +907,17 @@ export function Setup({
                     </div>
                     {selectionPack && (
                       <>
+                        <h4>
+                          <EditableName
+                            key={selectionPack.id}
+                            value={selectionPack.name}
+                            label="Source Audio Pack name"
+                            disabled={!!busy}
+                            onSave={(name) =>
+                              rename("packs", selectionPack.id, name)
+                            }
+                          />
+                        </h4>
                         <div className="selection-toolbar actions">
                           <span>
                             {selected.length} of {selectionPack.clips.length}{" "}
@@ -822,6 +947,8 @@ export function Setup({
                         </div>
                         <ClipList
                           pack={selectionPack}
+                          disabled={!!busy}
+                          onRename={(id, name) => rename("audio", id, name)}
                           selected={selected}
                           onSelect={(id, checked) =>
                             setSelected((previous) =>
@@ -880,9 +1007,27 @@ export function Setup({
         >
           <div className="section-heading experiment-header">
             <div>
-              <h2 id="open-experiment-heading">{openExperiment.name}</h2>
+              <h2 id="open-experiment-heading">
+                <EditableName
+                  value={openExperiment.name}
+                  label="Experiment name"
+                  disabled={!!busy}
+                  onSave={(name) =>
+                    rename("experiments", openExperiment.id, name)
+                  }
+                />
+              </h2>
               <p>
-                {experimentPack?.name || "Audio Pack"} ·{" "}
+                {experimentPack ? (
+                  <EditableName
+                    value={experimentPack.name}
+                    label="Audio Pack name"
+                    disabled={!!busy}
+                    onSave={(name) => rename("packs", experimentPack.id, name)}
+                  />
+                ) : (
+                  "Audio Pack"
+                )} ·{" "}
                 {experimentPack?.items.length ?? 0}{" "}
                 {experimentPack?.items.length === 1 ? "clip" : "clips"} ·{" "}
                 {completeCount} completed {completeCount === 1 ? "run" : "runs"}
@@ -1115,6 +1260,20 @@ export function Setup({
                   </select>
                 </Field>
               </div>
+              {selectedExperimentPack && (
+                <p>
+                  Selected pack:{" "}
+                  <EditableName
+                    key={selectedExperimentPack.id}
+                    value={selectedExperimentPack.name}
+                    label="Selected Audio Pack name"
+                    disabled={!!busy}
+                    onSave={(name) =>
+                      rename("packs", selectedExperimentPack.id, name)
+                    }
+                  />
+                </p>
+              )}
               <p className="protocol-preview">
                 {scale.minimum}–{scale.maximum} ratings ·{" "}
                 {order === "random" ? "Random clip order" : "Pack order"} ·{" "}
@@ -1176,6 +1335,12 @@ export function Setup({
           aria-labelledby="closed-experiments-heading"
         >
           <h2 id="closed-experiments-heading">Closed experiments</h2>
+          {openExperiment && (
+            <p id="reopen-experiment-hint" className="muted">
+              Close {openExperiment.name} before reopening another experiment.
+              Only one experiment can be open at a time.
+            </p>
+          )}
           {closedExperiments
             .slice()
             .reverse()
@@ -1189,53 +1354,84 @@ export function Setup({
                   session.completed_at,
               ).length;
               return (
-                <details key={experiment.id}>
-                  <summary>
-                    {experiment.name} · {completed} completed{" "}
-                    {completed === 1 ? "run" : "runs"}
-                  </summary>
-                  <p>
-                    {pack?.name || "Audio Pack"} · {pack?.items.length ?? 0}{" "}
-                    {pack?.items.length === 1 ? "clip" : "clips"}
-                  </p>
-                  <Protocol experiment={experiment} />
-                  <div className="form-actions">
-                    {!openExperiment && (
+                <div className="closed-experiment" key={experiment.id}>
+                  <h3>
+                    <EditableName
+                      value={experiment.name}
+                      label="Experiment name"
+                      disabled={!!busy}
+                      onSave={(name) => rename("experiments", experiment.id, name)}
+                    />
+                  </h3>
+                  <details>
+                    <summary>
+                      {completed} completed {completed === 1 ? "run" : "runs"} ·{" "}
+                      View protocol and actions
+                    </summary>
+                    <p>
+                      {pack ? (
+                        <EditableName
+                          value={pack.name}
+                          label="Audio Pack name"
+                          disabled={!!busy}
+                          onSave={(name) => rename("packs", pack.id, name)}
+                        />
+                      ) : (
+                        "Audio Pack"
+                      )} · {pack?.items.length ?? 0}{" "}
+                      {pack?.items.length === 1 ? "clip" : "clips"}
+                    </p>
+                    <Protocol experiment={experiment} />
+                    <div className="form-actions">
                       <button
                         className="secondary"
-                        disabled={!!busy}
-                        onClick={() => copyExperiment(experiment)}
-                      >
-                        Copy settings for next experiment
-                      </button>
-                    )}
-                    {deleteTarget?.kind === "experiment" &&
-                    deleteTarget.id === experiment.id ? (
-                      <DeleteConfirmation
-                        kind="experiment"
-                        name={experiment.name}
-                        description="This permanently deletes the experiment, all participant runs, and their responses. Audio files, reference scores, and model scores are kept."
-                        busy={!!busy}
-                        deleting={busy === `delete-experiment-${experiment.id}`}
-                        onDelete={() => deleteExperiment(experiment)}
-                        onCancel={() => setDeleteTarget(null)}
-                      />
-                    ) : (
-                      <button
-                        className="link-button"
-                        disabled={!!busy}
-                        onClick={() =>
-                          setDeleteTarget({
-                            kind: "experiment",
-                            id: experiment.id,
-                          })
+                        disabled={!!busy || !!openExperiment}
+                        aria-describedby={
+                          openExperiment ? "reopen-experiment-hint" : undefined
                         }
+                        onClick={() => reopenExperiment(experiment)}
                       >
-                        Delete experiment
+                        {busy === `reopen-${experiment.id}`
+                          ? "Reopening…"
+                          : "Reopen experiment"}
                       </button>
-                    )}
-                  </div>
-                </details>
+                      {!openExperiment && (
+                        <button
+                          className="secondary"
+                          disabled={!!busy}
+                          onClick={() => copyExperiment(experiment)}
+                        >
+                          Copy settings for next experiment
+                        </button>
+                      )}
+                      {deleteTarget?.kind === "experiment" &&
+                      deleteTarget.id === experiment.id ? (
+                        <DeleteConfirmation
+                          kind="experiment"
+                          name={experiment.name}
+                          description="This permanently deletes the experiment, all participant runs, and their responses. Audio files, reference scores, and model scores are kept."
+                          busy={!!busy}
+                          deleting={busy === `delete-experiment-${experiment.id}`}
+                          onDelete={() => deleteExperiment(experiment)}
+                          onCancel={() => setDeleteTarget(null)}
+                        />
+                      ) : (
+                        <button
+                          className="link-button"
+                          disabled={!!busy}
+                          onClick={() =>
+                            setDeleteTarget({
+                              kind: "experiment",
+                              id: experiment.id,
+                            })
+                          }
+                        >
+                          Delete experiment
+                        </button>
+                      )}
+                    </div>
+                  </details>
+                </div>
               );
             })}
         </section>

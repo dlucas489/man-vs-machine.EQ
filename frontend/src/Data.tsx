@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, message } from "./api";
-import { Field } from "./components";
+import { EditableName, Field } from "./components";
 import {
   dimensions,
   type Analysis,
@@ -62,108 +62,6 @@ function ScoreCell({ value }: { value: number | undefined }) {
   );
 }
 
-function ClipTitle({
-  clip,
-  onRename,
-}: {
-  clip: Clip;
-  onRename: (name: string) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(clipName(clip));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const renameButton = useRef<HTMLButtonElement>(null);
-  const wasEditing = useRef(false);
-  useEffect(() => {
-    if (!editing && wasEditing.current) renameButton.current?.focus();
-    wasEditing.current = editing;
-  }, [editing]);
-
-  async function save() {
-    if (!name.trim() || saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      const updated = await api<{ name: string }>(
-        `/audio/${encodeURIComponent(clip.id)}`,
-        "PATCH",
-        { name: name.trim() },
-      );
-      onRename(updated.name);
-      setEditing(false);
-    } catch (problem) {
-      setError(message(problem));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return editing ? (
-    <form
-      className="rename-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-    >
-      <h2 id="clip-title" className="sr-only">
-        Rename {clipName(clip)}
-      </h2>
-      <Field label="Audio title">
-        <input
-          autoFocus
-          required
-          maxLength={200}
-          value={name}
-          disabled={saving}
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !saving) setEditing(false);
-          }}
-        />
-      </Field>
-      <div className="actions">
-        <button disabled={saving || !name.trim()}>
-          {saving ? "Saving…" : "Save title"}
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={saving}
-          onClick={() => setEditing(false)}
-        >
-          Cancel
-        </button>
-      </div>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </form>
-  ) : (
-    <h2 id="clip-title">
-      <button
-        ref={renameButton}
-        className="clip-title-button"
-        title="Click to rename"
-        aria-label={`Rename ${clipName(clip)}`}
-        onClick={() => {
-          setName(clipName(clip));
-          setError("");
-          setEditing(true);
-        }}
-      >
-        {clipName(clip)}
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-          <path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15Z" />
-        </svg>
-      </button>
-    </h2>
-  );
-}
-
 const selectionKey = "study.hidden-scores";
 function savedSelections(): Record<string, string[]> {
   try {
@@ -184,7 +82,13 @@ function savedSelections(): Record<string, string[]> {
   }
 }
 
-export function Data({ catalog }: { catalog: Catalog }) {
+export function Data({
+  catalog,
+  reload,
+}: {
+  catalog: Catalog;
+  reload: () => Promise<void>;
+}) {
   const [experimentId, setExperimentId] = useState(() =>
     initialExperiment(catalog.experiments),
   );
@@ -193,7 +97,6 @@ export function Data({ catalog }: { catalog: Catalog }) {
   const [search, setSearch] = useState("");
   const [hiddenScores, setHiddenScores] = useState(savedSelections);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
@@ -205,16 +108,17 @@ export function Data({ catalog }: { catalog: Catalog }) {
   }, [catalog.experiments, experimentId]);
 
   useEffect(() => {
-    let current = true;
-    setAnalysis(null);
-    setError("");
     setSelectedClipId("");
     setSearch("");
+  }, [experimentId]);
+
+  useEffect(() => {
+    let current = true;
+    setError("");
     if (!experimentId) {
-      setLoading(false);
+      setAnalysis(null);
       return;
     }
-    setLoading(true);
     api<Analysis>(`/analysis/${encodeURIComponent(experimentId)}`)
       .then((value) => {
         if (!current) return;
@@ -222,14 +126,11 @@ export function Data({ catalog }: { catalog: Catalog }) {
       })
       .catch((reason) => {
         if (current) setError(message(reason));
-      })
-      .finally(() => {
-        if (current) setLoading(false);
       });
     return () => {
       current = false;
     };
-  }, [experimentId, refresh]);
+  }, [experimentId, refresh, catalog]);
 
   const participants = (
     analysis?.available_raters.filter(
@@ -304,23 +205,47 @@ export function Data({ catalog }: { catalog: Catalog }) {
       return updated;
     });
   }
-  function renameClip(name: string) {
-    setAnalysis((previous) =>
-      previous
-        ? {
-            ...previous,
-            pack: {
-              ...previous.pack,
-              clips: previous.pack.clips.map((clip) =>
-                clip.id === selectedClip?.id ? { ...clip, name } : clip,
-              ),
-            },
-          }
-        : previous,
+  async function rename(
+    kind: "audio" | "packs" | "experiments",
+    id: string,
+    name: string,
+  ) {
+    const updated = await api<{ name: string }>(
+      `/${kind}/${encodeURIComponent(id)}`,
+      "PATCH",
+      { name },
     );
-    // Keep the renamed recording visible when its old name was the search term.
-    setSelectedClipId(selectedClip?.id || "");
-    setSearch("");
+    setAnalysis((previous) => {
+      if (!previous) return previous;
+      if (kind === "experiments")
+        return {
+          ...previous,
+          experiment:
+            previous.experiment.id === id
+              ? { ...previous.experiment, name: updated.name }
+              : previous.experiment,
+        };
+      return {
+        ...previous,
+        pack: {
+          ...previous.pack,
+          ...(kind === "packs" && previous.pack.id === id
+            ? { name: updated.name }
+            : {}),
+          clips: previous.pack.clips.map((clip) =>
+            kind === "audio" && clip.id === id
+              ? { ...clip, name: updated.name }
+              : clip,
+          ),
+        },
+      };
+    });
+    if (kind === "audio") {
+      // Keep the recording visible when its old name was the search term.
+      setSelectedClipId(id);
+      setSearch("");
+    }
+    await reload();
   }
 
   return (
@@ -362,249 +287,274 @@ export function Data({ catalog }: { catalog: Catalog }) {
             Try again
           </button>
         </div>
-      ) : loading || !analysis ? (
+      ) : !analysis || analysis.experiment.id !== experimentId ? (
         <p role="status" className="empty">
           Loading experiment data…
         </p>
       ) : (
-        <div className="data-layout">
-          <aside className="audio-library" aria-label="Audio recordings">
-            <div className="section-heading">
-              <h2>Audio</h2>
-              <span>
-                {clips.length} {clips.length === 1 ? "recording" : "recordings"}
-              </span>
-            </div>
-            <Field label="Find a recording">
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search audio titles"
+        <>
+          <div className="data-experiment-name">
+            <h2>
+              <EditableName
+                key={analysis.experiment.id}
+                value={analysis.experiment.name}
+                label="Experiment name"
+                onSave={(name) =>
+                  rename("experiments", analysis.experiment.id, name)
+                }
               />
-            </Field>
-            <ul className="audio-list">
-              {visibleClips.map((clip) => {
-                const rows = analysis.rows.filter(
-                  (row) => row.clip_id === clip.id,
-                );
-                const humans = rows.filter(
-                  (row) => row.kind === "participant",
-                ).length;
-                return (
-                  <li key={clip.id}>
-                    <button
-                      className="audio-list-item"
-                      aria-pressed={clip.id === selectedClip?.id}
-                      onClick={() => setSelectedClipId(clip.id)}
-                    >
-                      <strong>{clipName(clip)}</strong>
-                      <small>
-                        {clip.duration.toFixed(1)} sec · {humans}{" "}
-                        {humans === 1 ? "participant" : "participants"}
-                      </small>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {!visibleClips.length && (
-              <p className="empty">
-                {clips.length
-                  ? "No recordings match your search."
-                  : "This experiment has no recordings."}
-              </p>
-            )}
-          </aside>
-          {selectedClip ? (
-            <article className="clip-detail" aria-labelledby="clip-title">
-              <div className="clip-heading">
-                <div>
-                  <ClipTitle
-                    key={selectedClip.id}
-                    clip={selectedClip}
-                    onRename={renameClip}
-                  />
-                  <p>
-                    {selectedClip.duration.toFixed(1)} seconds ·{" "}
-                    {analysis.pack.name}
-                  </p>
-                </div>
-                <audio
-                  key={selectedClip.id}
-                  controls
-                  preload="metadata"
-                  src={`/api/audio/${encodeURIComponent(selectedClip.id)}`}
-                  aria-label={`Listen to ${clipName(selectedClip)}`}
+            </h2>
+            <span className="status-tag">
+              {analysis.experiment.status === "open" ? "Open" : "Closed"}
+            </span>
+          </div>
+          <div className="data-layout">
+            <aside className="audio-library" aria-label="Audio recordings">
+              <div className="section-heading">
+                <h2>Audio</h2>
+                <span>
+                  {clips.length} {clips.length === 1 ? "recording" : "recordings"}
+                </span>
+              </div>
+              <Field label="Find a recording">
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search audio titles"
                 />
-              </div>
-              <div className="score-comparison">
-                <fieldset className="score-selector plain-fieldset">
-                  <legend>Scores</legend>
-                  <div className="score-selection-actions">
-                    <button
-                      className="link-button"
-                      onClick={() => selectScores([])}
-                    >
-                      Select all
-                    </button>
-                    <button
-                      className="link-button"
-                      onClick={() =>
-                        selectScores(allSeries.map((item) => item.key))
-                      }
-                    >
-                      Clear all
-                    </button>
-                  </div>
-                  {allSeries.map((item) => (
-                    <label key={item.key} className="score-option">
-                      <input
-                        type="checkbox"
-                        checked={!hidden.includes(item.key)}
-                        onChange={(event) =>
-                          selectScores(
-                            event.target.checked
-                              ? hidden.filter((key) => key !== item.key)
-                              : [...hidden, item.key],
-                          )
-                        }
-                      />
-                      <svg
-                        width="20"
-                        height="20"
-                        viewBox="0 0 20 20"
-                        aria-hidden="true"
+              </Field>
+              <ul className="audio-list">
+                {visibleClips.map((clip) => {
+                  const rows = analysis.rows.filter(
+                    (row) => row.clip_id === clip.id,
+                  );
+                  const humans = rows.filter(
+                    (row) => row.kind === "participant",
+                  ).length;
+                  return (
+                    <li key={clip.id}>
+                      <button
+                        className="audio-list-item"
+                        aria-pressed={clip.id === selectedClip?.id}
+                        onClick={() => setSelectedClipId(clip.id)}
                       >
-                        <Marker
-                          kind={item.kind}
-                          color={item.color}
-                          x={10}
-                          y={10}
-                        />
-                      </svg>
-                      <span>
-                        {item.label}
-                        {!item.values && <small>Not collected</small>}
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-                {series.length ? (
-                  <VadChart series={series} />
-                ) : (
-                  <p className="empty score-empty" role="status">
-                    No scores selected. Choose a score to display it on the
-                    graph.
-                  </p>
-                )}
-              </div>
-              <div className="table-wrap score-table">
-                <table>
-                  <caption>Normalized scores · rounded to 3 decimals</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Source</th>
-                      {dimensions.map((dimension) => (
-                        <th key={dimension} scope="col">
-                          {dimension[0].toUpperCase() + dimension.slice(1)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {series.length === 0 && (
-                      <tr>
-                        <td colSpan={4}>No scores selected.</td>
-                      </tr>
-                    )}
-                    {series.map(({ key, label, values }) => (
-                      <tr key={key}>
-                        <th scope="row">{label}</th>
-                        {dimensions.map((dimension) => (
-                          <ScoreCell
-                            key={dimension}
-                            value={values?.[dimension]}
-                          />
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="chart-caption">
-                Only completed participant sessions are included.
-              </p>
-              {!participants.length && (
-                <p className="data-status">
-                  Participant scores will appear after a session is completed.
+                        <strong>{clipName(clip)}</strong>
+                        <small>
+                          {clip.duration.toFixed(1)} sec · {humans}{" "}
+                          {humans === 1 ? "participant" : "participants"}
+                        </small>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {!visibleClips.length && (
+                <p className="empty">
+                  {clips.length
+                    ? "No recordings match your search."
+                    : "This experiment has no recordings."}
                 </p>
               )}
-              <details className="individual-scores">
-                <summary>
-                  Individual scores and original values ({clipRows.length})
-                </summary>
-                <div className="table-wrap">
+            </aside>
+            {selectedClip ? (
+              <article className="clip-detail" aria-labelledby="clip-title">
+                <div className="clip-heading">
+                  <div>
+                    <h2 id="clip-title">
+                      <EditableName
+                        key={selectedClip.id}
+                        value={clipName(selectedClip)}
+                        label="Audio file name"
+                        onSave={(name) => rename("audio", selectedClip.id, name)}
+                      />
+                    </h2>
+                    <p>
+                      {selectedClip.duration.toFixed(1)} seconds ·{" "}
+                      <EditableName
+                        key={analysis.pack.id}
+                        value={analysis.pack.name}
+                        label="Audio pack name"
+                        onSave={(name) => rename("packs", analysis.pack.id, name)}
+                      />
+                    </p>
+                  </div>
+                  <audio
+                    key={selectedClip.id}
+                    controls
+                    preload="metadata"
+                    src={`/api/audio/${encodeURIComponent(selectedClip.id)}`}
+                    aria-label={`Listen to ${clipName(selectedClip)}`}
+                  />
+                </div>
+                <div className="score-comparison">
+                  <fieldset className="score-selector plain-fieldset">
+                    <legend>Scores</legend>
+                    <div className="score-selection-actions">
+                      <button
+                        className="link-button"
+                        onClick={() => selectScores([])}
+                      >
+                        Select all
+                      </button>
+                      <button
+                        className="link-button"
+                        onClick={() =>
+                          selectScores(allSeries.map((item) => item.key))
+                        }
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                    {allSeries.map((item) => (
+                      <label key={item.key} className="score-option">
+                        <input
+                          type="checkbox"
+                          checked={!hidden.includes(item.key)}
+                          onChange={(event) =>
+                            selectScores(
+                              event.target.checked
+                                ? hidden.filter((key) => key !== item.key)
+                                : [...hidden, item.key],
+                            )
+                          }
+                        />
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 20 20"
+                          aria-hidden="true"
+                        >
+                          <Marker
+                            kind={item.kind}
+                            color={item.color}
+                            x={10}
+                            y={10}
+                          />
+                        </svg>
+                        <span>
+                          {item.label}
+                          {!item.values && <small>Not collected</small>}
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  {series.length ? (
+                    <VadChart series={series} />
+                  ) : (
+                    <p className="empty score-empty" role="status">
+                      No scores selected. Choose a score to display it on the
+                      graph.
+                    </p>
+                  )}
+                </div>
+                <div className="table-wrap score-table">
                   <table>
+                    <caption>Normalized scores · rounded to 3 decimals</caption>
                     <thead>
                       <tr>
                         <th scope="col">Source</th>
-                        <th scope="col">Valence</th>
-                        <th scope="col">Arousal</th>
-                        <th scope="col">Dominance</th>
-                        <th scope="col">Original V / A / D</th>
+                        {dimensions.map((dimension) => (
+                          <th key={dimension} scope="col">
+                            {dimension[0].toUpperCase() + dimension.slice(1)}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
-                      <tr>
-                        <th scope="row">Ground truth</th>
-                        {dimensions.map((dimension) => (
-                          <ScoreCell
-                            key={dimension}
-                            value={selectedClip.reference.normalized[dimension]}
-                          />
-                        ))}
-                        <td>
-                          {dimensions
-                            .map((dimension) =>
-                              score(selectedClip.reference.raw[dimension]),
-                            )
-                            .join(" / ")}
-                        </td>
-                      </tr>
-                      {clipRows.map((row) => (
-                        <tr key={row.record_id}>
-                          <th scope="row">
-                            {row.kind === "model"
-                              ? modelName(row.label)
-                              : participantName(row.rater, row.label)}
-                            <small>
-                              {row.kind === "model" ? "Model" : "Participant"}
-                            </small>
-                          </th>
+                      {series.length === 0 && (
+                        <tr>
+                          <td colSpan={4}>No scores selected.</td>
+                        </tr>
+                      )}
+                      {series.map(({ key, label, values }) => (
+                        <tr key={key}>
+                          <th scope="row">{label}</th>
                           {dimensions.map((dimension) => (
-                            <ScoreCell key={dimension} value={row[dimension]} />
+                            <ScoreCell
+                              key={dimension}
+                              value={values?.[dimension]}
+                            />
                           ))}
-                          <td>
-                            {dimensions
-                              .map((dimension) =>
-                                score(row[`raw_${dimension}`]),
-                              )
-                              .join(" / ")}
-                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </details>
-            </article>
-          ) : (
-            <div className="empty-state">
-              <p>Select a recording to explore its scores.</p>
-            </div>
-          )}
-        </div>
+                <p className="chart-caption">
+                  Only completed participant sessions are included.
+                </p>
+                {!participants.length && (
+                  <p className="data-status">
+                    Participant scores will appear after a session is completed.
+                  </p>
+                )}
+                <details className="individual-scores">
+                  <summary>
+                    Individual scores and original values ({clipRows.length})
+                  </summary>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th scope="col">Source</th>
+                          <th scope="col">Valence</th>
+                          <th scope="col">Arousal</th>
+                          <th scope="col">Dominance</th>
+                          <th scope="col">Original V / A / D</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th scope="row">Ground truth</th>
+                          {dimensions.map((dimension) => (
+                            <ScoreCell
+                              key={dimension}
+                              value={selectedClip.reference.normalized[dimension]}
+                            />
+                          ))}
+                          <td>
+                            {dimensions
+                              .map((dimension) =>
+                                score(selectedClip.reference.raw[dimension]),
+                              )
+                              .join(" / ")}
+                          </td>
+                        </tr>
+                        {clipRows.map((row) => (
+                          <tr key={row.record_id}>
+                            <th scope="row">
+                              {row.kind === "model"
+                                ? modelName(row.label)
+                                : participantName(row.rater, row.label)}
+                              <small>
+                                {row.kind === "model" ? "Model" : "Participant"}
+                              </small>
+                            </th>
+                            {dimensions.map((dimension) => (
+                              <ScoreCell key={dimension} value={row[dimension]} />
+                            ))}
+                            <td>
+                              {dimensions
+                                .map((dimension) =>
+                                  score(row[`raw_${dimension}`]),
+                                )
+                                .join(" / ")}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </article>
+            ) : (
+              <div className="empty-state">
+                <p>Select a recording to explore its scores.</p>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </>
   );
