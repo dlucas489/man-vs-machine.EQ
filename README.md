@@ -31,9 +31,9 @@ Research records are stored in CSV. Detailed clip CSVs supply the scores. The ma
 
 ## Workflow
 
-- **Data:** choose an experiment, search its audio, and select a recording to listen and compare VAD scores. The graph shows ground truth, the mean of the three models, and the mean of completed participant runs. Select an individual model or participant to inspect their scores.
+- **Data:** choose an experiment, search its audio, and select a recording to listen and compare VAD scores. Choose ground truth, individual model and participant scores, or model and participant means. Score selections stay selected across recordings and reloads.
 - **Setup:** create an Audio Pack from an approved source and reference CSV, or select existing clips. All three models prepare their scores automatically; saved scores are reused. Once the pack is ready, open an experiment with its instructions, scale, clip order, and replay limit. Those settings and its reference/model scores remain fixed. Enter a participant name to start collecting.
-- **Collect:** participants listen, then enter all three VAD ratings. Other screens stay inaccessible during collection. After completion, return to Setup, enter the next participant, and choose **Run again**. Interrupted attempts are discarded; start a fresh session.
+- **Collect:** participants can see all three VAD scales while listening; ratings unlock after the clip finishes. Other screens stay inaccessible during collection. Use **End Session** to end an attempt after confirming that its responses will be discarded. After completion, return to Setup, enter the next participant, and choose **Run again**. Interrupted attempts are discarded; start a fresh session.
 
 Click an audio file, Audio Pack, or experiment name in Setup or Data to edit it, then choose **Save** beside the name. Saved names appear throughout the app and persist after restarting. Press Enter to save or Escape to cancel; renaming leaves the audio, ratings, and experiment settings unchanged.
 
