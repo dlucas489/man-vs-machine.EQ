@@ -35,7 +35,9 @@ Research records are stored in CSV. Detailed clip CSVs supply the scores. The ma
 - **Setup:** create an Audio Pack from an approved source and reference CSV, or select existing clips. All three models prepare their scores automatically; saved scores are reused. Once the pack is ready, open an experiment with its instructions, scale, clip order, and replay limit. Those settings and its reference/model scores remain fixed. Enter a participant name to start collecting.
 - **Collect:** participants listen, then enter all three VAD ratings. Other screens stay inaccessible during collection. After completion, return to Setup, enter the next participant, and choose **Run again**. Interrupted attempts are discarded; start a fresh session.
 
-Only one experiment is open at a time. Close it when collection is finished; its data stays available. Copy its settings to prepare the next experiment. VAD question order cycles through six arrangements across participant runs and stays consistent within each run.
+Click an audio file, Audio Pack, or experiment name in Setup or Data to edit it, then choose **Save** beside the name. Saved names appear throughout the app and persist after restarting. Press Enter to save or Escape to cancel; renaming leaves the audio, ratings, and experiment settings unchanged.
+
+Only one experiment is open at a time. Close it when collection is finished; its data stays available. In **Closed experiments**, expand an experiment and choose **Reopen experiment** to collect more runs with the same settings and scores, or copy its settings to prepare a new experiment. Close any currently open experiment before reopening another. VAD question order cycles through six arrangements across participant runs and stays consistent within each run.
 
 See [data formats and collection procedure](docs/data.md) and [model setup and execution](docs/models.md).
 
