@@ -1,4 +1,4 @@
-"""CSV-backed study records and a regenerable audio-first master table."""
+# csv records and master table
 
 import csv
 import os
@@ -50,7 +50,7 @@ class Store:
 
     @contextmanager
     def writing(self):
-        """Serialize API/worker writes before reading, replacing, and refreshing CSVs."""
+        # serialize API and worker writes
         with self.lock, (self.data / "ratings" / ".storage.lock").open("a+b") as lock:
             if os.name == "nt":
                 import msvcrt
@@ -94,7 +94,7 @@ class Store:
         ]
 
     def assign_raters(self, records):
-        """Keep P/D identities stable, including after sandbox records are cleared."""
+        # keep P/D identities stable after clearing sandbox records
         experiments = [
             record for (kind, _), record in records.items() if kind == "experiments"
         ]
@@ -107,22 +107,22 @@ class Store:
         ]
         if len(assigned) != len(set(assigned)):
             raise ValueError("Participant/demo column identities must be unique")
+        next_ids = {
+            prefix: max(
+                [item.get(f"csv_next_{prefix}", 1) for item in experiments]
+                + [int(rater[1:]) + 1 for rater in assigned if rater.startswith(prefix)],
+                default=1,
+            )
+            for prefix in ("P", "D")
+        }
         for session in sessions:
             experiment = records[("experiments", session["experiment_id"])]
+            if "csv_rater_id" in session:
+                continue
             prefix = "D" if session["sandbox"] else "P"
-            counter = f"csv_next_{prefix}"
-            used = [
-                int(item["csv_rater_id"][1:])
-                for item in sessions
-                if item.get("csv_rater_id", "").startswith(prefix)
-            ]
-            next_id = max(
-                [item.get(counter, 1) for item in experiments]
-                + [number + 1 for number in used]
-            )
-            if "csv_rater_id" not in session:
-                session["csv_rater_id"] = f"{prefix}{next_id:02}"
-                experiment[counter] = next_id + 1
+            session["csv_rater_id"] = f"{prefix}{next_ids[prefix]:02}"
+            next_ids[prefix] += 1
+            experiment[f"csv_next_{prefix}"] = next_ids[prefix]
         for (kind, _), record in records.items():
             if kind == "participants":
                 record["csv_rater_id"] = records[("sessions", record["session_id"])][
@@ -155,7 +155,7 @@ class Store:
             grouped.setdefault(self.location(category, record, records), []).append(
                 (category, record)
             )
-        # Replace only changed detail files. Each file is a complete atomic record set.
+        # replace only changed detail files
         for path, values in grouped.items():
             if path.exists() and read_records(path) == values:
                 continue
@@ -188,19 +188,16 @@ class Store:
             self.persist(records)
         return value
 
-    def delete(self, category, record_id):
-        if category not in ("participants", "sessions"):
-            raise ValueError("Only sandbox sessions and ratings can be deleted")
+    def clear_sandbox(self):
         with self.writing():
-            records = self.records()
-            record = records[(category, record_id)]
-            if not record.get("sandbox"):
-                raise ValueError("Real participant records cannot be deleted")
-            del records[(category, record_id)]
+            records = {
+                key: record
+                for key, record in self.records().items()
+                if key[0] not in ("participants", "sessions") or not record.get("sandbox")
+            }
             self.persist(records)
 
     def snapshot(self, destination):
-        """Archive the actual CSV records, rather than a separate database."""
         with self.writing():
             self.persist(self.records())
             destination.parent.mkdir(parents=True, exist_ok=True)

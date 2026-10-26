@@ -1,4 +1,4 @@
-"""Current study settings, assigned orders, playback state, and participant ratings."""
+# study settings and participant ratings
 
 import math
 import random
@@ -153,11 +153,5 @@ def advance(session):
 
 
 def clear_sandbox():
-    with store.lock:
-        for rating in store.list("participants"):
-            if rating["sandbox"]:
-                store.delete("participants", rating["id"])
-        for session in store.list("sessions"):
-            if session["sandbox"]:
-                store.delete("sessions", session["id"])
+    store.clear_sandbox()
     return {"message": "Sandbox sessions and ratings cleared"}

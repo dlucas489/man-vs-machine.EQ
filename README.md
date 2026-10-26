@@ -52,9 +52,10 @@ Set `STUDY_DATA_DIR` first when using a separate folder. Migration verifies ever
 
 ## Development
 
-The frontend is organized by task: `Setup`, `Participant`, `Review`, `Models`, and `Sessions`. The backend separates storage, catalog import, studies, model adapters/worker, and analysis; `main.py` wires their HTTP routes. No automated test framework or test CI is included.
+The frontend is organized by task: `Setup`, `Participant`, `Review`, `Models`, and `Sessions`. The backend separates storage, catalog import, studies, model adapters/worker, and analysis; `main.py` wires their HTTP routes. Storage regression checks use Python's unittest. No test CI is included.
 
 ```sh
 npm run build
 .venv/bin/python -m compileall -q backend
+PYTHONPATH=backend .venv/bin/python -m unittest discover -s backend/tests -v
 ```
