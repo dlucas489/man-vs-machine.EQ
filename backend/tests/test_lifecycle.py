@@ -110,6 +110,61 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(len(next_rows), 6)
         self.assertEqual(len(analysis.comparison(experiment["id"])["rows"]), 8)
 
+    def test_reopen_preserves_protocol_scores_and_completed_ratings(self):
+        experiment = self.open(instructions="Keep this protocol", max_plays=2)
+        completed = self.complete(self.start(experiment))
+        studies.close_experiment(experiment["id"])
+        newer = self.prediction("clip-1", "wav2vec2", "new", 0.9)
+        self.store.save("predictions", newer)
+        expected = copy.deepcopy(self.store.records())
+        expected[("experiments", experiment["id"])].update(status="open", closed_at=None)
+        with TestClient(main.app) as client:
+            response = client.post(f"/api/experiments/{experiment['id']}/reopen")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), expected[("experiments", experiment["id"])])
+            self.store.rebuild()
+            self.assertEqual(self.store.records(), expected)
+            self.assertEqual(client.post(f"/api/experiments/{experiment['id']}/reopen").json(),
+                             response.json())
+        self.assertEqual(self.store.records(), expected)
+        result = analysis.comparison(experiment["id"])
+        self.assertEqual(len(result["rows"]), 8)
+        self.assertNotIn(newer["id"], {row["record_id"] for row in result["rows"]})
+        self.assertIn(completed["id"], result["sessions"])
+        next_session = self.complete(self.start(experiment))
+        self.assertEqual(next_session["experiment"]["instructions"], "Keep this protocol")
+        self.assertEqual(next_session["experiment"]["max_plays"], 2)
+        self.assertEqual(len(analysis.comparison(experiment["id"])["rows"]), 10)
+        self.assertEqual(studies.close_experiment(experiment["id"])["status"], "closed")
+
+    def test_reopen_rejects_another_open_experiment_and_missing_record(self):
+        experiment = self.open()
+        studies.close_experiment(experiment["id"])
+        other = self.open()
+        before = self.store.records()
+        with TestClient(main.app) as client:
+            response = client.post(f"/api/experiments/{experiment['id']}/reopen")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("Close the open experiment", response.json()["detail"])
+            self.assertEqual(client.post("/api/experiments/missing/reopen").status_code, 404)
+        self.assertEqual(self.store.records(), before)
+        studies.close_experiment(other["id"])
+        self.assertEqual(studies.reopen_experiment(experiment["id"])["status"], "open")
+
+    def test_concurrent_reopens_leave_exactly_one_experiment_open(self):
+        first = self.open()
+        studies.close_experiment(first["id"])
+        second = self.open()
+        studies.close_experiment(second["id"])
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [executor.submit(studies.reopen_experiment, experiment["id"])
+                        for experiment in (first, second)]
+            results = [attempt.exception() for attempt in attempts]
+        self.assertEqual(sum(result is None for result in results), 1)
+        self.assertEqual(sum(isinstance(result, ValueError) for result in results), 1)
+        self.assertEqual(sum(experiment["status"] == "open"
+                             for experiment in self.store.list("experiments")), 1)
+
     def test_missing_model_prevents_open(self):
         records = self.store.records()
         del records[("predictions", "prediction-clip-2-whisper-old")]

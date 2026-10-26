@@ -89,7 +89,7 @@ class PackSelection(Input):
     notes: str = ""
 
 
-class AudioNameInput(Input):
+class NameInput(Input):
     name: str = Field(min_length=1, max_length=200)
 
     @field_validator("name", mode="before")
