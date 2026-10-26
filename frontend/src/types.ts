@@ -1,0 +1,108 @@
+export const dimensions = ["valence", "arousal", "dominance"] as const;
+export type Dimension = (typeof dimensions)[number];
+export type VAD = Record<Dimension, number>;
+export type Scale = { minimum: number; maximum: number; step: number };
+export type PackItem = {
+  clip_id: string;
+  reference_id: string;
+  source_id: string;
+};
+export type Pack = {
+  id: string;
+  name: string;
+  dataset: string;
+  notes: string;
+  created_at: string;
+  items: PackItem[];
+};
+export type Clip = {
+  id: string;
+  source_id: string;
+  duration: number;
+  reference: { raw: VAD; normalized: VAD };
+};
+export type PackDetail = Pack & { clips: Clip[] };
+export type Experiment = {
+  id: string;
+  name: string;
+  pack_id: string;
+  instructions: string;
+  scale: Scale;
+  order: "random" | "fixed";
+  max_plays: number;
+};
+export type SessionRecord = {
+  id: string;
+  participant: string;
+  experiment_id: string;
+  sandbox: boolean;
+  position: number;
+  order: string[];
+  completed_at: string | null;
+};
+export type SessionView = {
+  id: string;
+  participant: string;
+  sandbox: boolean;
+  position: number;
+  total: number;
+  completed_at: string | null;
+  experiment: Experiment;
+  clip: null | {
+    id: string;
+    duration: number;
+    playback: { plays: number; ended: boolean };
+  };
+};
+export type Run = {
+  id: string;
+  pack_id: string;
+  models: string[];
+  status: string;
+  created_at: string;
+  results: { model: string; clip_id: string; cached: boolean }[];
+  errors: { model?: string; clip_id?: string; error: string }[];
+  checkpoints: Record<string, unknown>;
+};
+export type Catalog = {
+  packs: Pack[];
+  experiments: Experiment[];
+  sessions: SessionRecord[];
+  runs: Run[];
+  inference: {
+    installed: boolean;
+    models: Record<string, { repository: string; order: string[] }>;
+  };
+};
+export type Row = VAD & {
+  kind: string;
+  rater: string;
+  label: string;
+  sandbox: boolean;
+  record_id: string;
+  clip_id: string;
+  source_id: string;
+  reference_valence: number;
+  reference_arousal: number;
+  reference_dominance: number;
+  raw_valence: number;
+  raw_arousal: number;
+  raw_dominance: number;
+};
+export type Metric = {
+  kind: string;
+  rater: string;
+  label: string;
+  dimension: string;
+  n: number;
+  expected: number;
+  mae: number;
+  ccc: number | null;
+};
+export type Analysis = {
+  available_raters: { kind: string; rater: string; label: string }[];
+  experiment: Experiment;
+  pack: PackDetail;
+  rows: Row[];
+  metrics: Metric[];
+};
