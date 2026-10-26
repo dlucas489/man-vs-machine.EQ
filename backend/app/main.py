@@ -21,6 +21,7 @@ from .storage import identifier, store
 @asynccontextmanager
 async def lifespan(app):
     store.rebuild()
+    studies.initialize()
     yield
 
 
@@ -44,11 +45,18 @@ def health():
 
 @app.get("/api/catalog")
 def list_catalog():
+    batches = inference.runs()
+    records = store.records()
+
+    def category(name):
+        return sorted((record for (kind, _), record in records.items() if kind == name),
+                      key=lambda record: (record.get("created_at", ""), record["id"]))
+
     return {
-        "packs": store.list("packs"),
-        "experiments": store.list("experiments"),
-        "sessions": store.list("sessions"),
-        "runs": inference.runs(),
+        "packs": [inference.pack_view(pack, records) for pack in category("packs")],
+        "experiments": category("experiments"),
+        "sessions": category("sessions"),
+        "runs": batches,
         "inference": inference.model_status(),
     }
 
@@ -57,7 +65,8 @@ def list_catalog():
 def import_pack(request: PackImport):
     # Download and audio errors should be actionable in the researcher interface.
     try:
-        return catalog.import_pack(request)
+        pack = catalog.import_pack(request)
+        return inference.prepare_pack(pack["id"])
     except (ValueError, KeyError):
         raise
     except Exception as error:
@@ -68,17 +77,28 @@ def import_pack(request: PackImport):
 
 @app.post("/api/packs/selection")
 def select_pack(request: PackSelection):
-    return catalog.select_pack(request)
+    pack = catalog.select_pack(request)
+    return inference.prepare_pack(pack["id"])
 
 
 @app.get("/api/packs/{pack_id}")
 def pack_detail(pack_id: str):
-    return catalog.pack_detail(pack_id)
+    return inference.pack_view(catalog.pack_detail(pack_id))
+
+
+@app.post("/api/packs/{pack_id}/prepare")
+def prepare_pack(pack_id: str):
+    return inference.prepare_pack(pack_id)
 
 
 @app.post("/api/experiments")
 def create_experiment(request: ExperimentInput):
     return studies.create_experiment(request)
+
+
+@app.post("/api/experiments/{experiment_id}/close")
+def close_experiment(experiment_id: str):
+    return studies.close_experiment(experiment_id)
 
 
 @app.post("/api/sessions")
@@ -106,9 +126,9 @@ def rate(session_id: str, request: RatingInput):
     return studies.submit_rating(session_id, request)
 
 
-@app.delete("/api/sandbox")
-def clear_sandbox():
-    return studies.clear_sandbox()
+@app.post("/api/sessions/{session_id}/discard")
+def discard_session(session_id: str):
+    return studies.discard_session(session_id)
 
 
 @app.get("/api/audio/{clip_id}")

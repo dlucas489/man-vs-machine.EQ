@@ -13,22 +13,32 @@ from pathlib import Path
 from . import adapters
 from .config import DATA
 from .model_assets import MODELS, installed_assets
+from .inference import selected_predictions
 from .storage import store, timestamp
 
 
-def run_batch(run_id):
+def run_batch(run_id, registered=False):
+    run = store.get("runs", run_id)
+    if registered:
+        for _ in range(100):
+            if run.get("pid") == os.getpid() or run["status"] not in ("pending", "running"):
+                break
+            time.sleep(0.05)
+            run = store.get("runs", run_id)
+    with store.writing():
+        records = store.records()
+        run = records[("runs", run_id)]
+        if registered and (run.get("pid") != os.getpid()
+                           or run["status"] not in ("pending", "running")):
+            return
+        run.update(status="running", started_at=timestamp(), pid=os.getpid())
+        store.persist(records)
+
     import torch
 
     assets = installed_assets()["repositories"]
-    run = store.get("runs", run_id)
-    for _ in range(100):
-        if run.get("pid"):
-            break
-        time.sleep(0.05)
-        run = store.get("runs", run_id)
-    run.update(status="running", started_at=timestamp(), pid=os.getpid())
-    store.save("runs", run)
     pack = store.get("packs", run["pack_id"])
+    reusable = selected_predictions(pack, store.records()) if run.get("reuse_existing") else {}
     versions = {
         package: importlib.metadata.version(package)
         for package in (
@@ -72,6 +82,14 @@ def run_batch(run_id):
                 store.save("runs", run)
                 for item in pack["items"]:
                     clip = store.get("clips", item["clip_id"])
+                    cached = reusable.get((clip["id"], name))
+                    if cached:
+                        run["results"].append({
+                            "clip_id": clip["id"], "model": name,
+                            "prediction_id": cached["id"], "cached": True,
+                        })
+                        store.save("runs", run)
+                        continue
                     try:
                         actual_digest = hashlib.sha256(
                             (DATA / clip["file"]).read_bytes()
@@ -179,7 +197,7 @@ def run_batch(run_id):
 
 if __name__ == "__main__":
     try:
-        run_batch(sys.argv[1])
+        run_batch(sys.argv[1], registered="--registered" in sys.argv[2:])
     except Exception as error:
         failed = store.get("runs", sys.argv[1])
         failed.update(status="failed", finished_at=timestamp())

@@ -12,110 +12,177 @@ const anchors: Record<Dimension, [string, string]> = {
   arousal: ["Calm / inactive", "Excited / active"],
   dominance: ["Submissive / weak", "Dominant / strong"],
 };
+const title = (value: string) => value[0].toUpperCase() + value.slice(1);
 
-export function Participant({ sessionId }: { sessionId: string }) {
-  const [session, setSession] = useState<SessionView | null>(null);
+export function Participant({
+  session,
+  onUpdate,
+  onReturn,
+}: {
+  session: SessionView;
+  onUpdate: (session: SessionView) => void;
+  onReturn: () => Promise<void>;
+}) {
   const [values, setValues] = useState<Partial<VAD>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  const [failure, setFailure] = useState("");
+  const [discarded, setDiscarded] = useState(false);
+  const [discardError, setDiscardError] = useState("");
+  const [confirmEnd, setConfirmEnd] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const stopping = useRef(false);
+  const playingRef = useRef(false);
+  const mounted = useRef(true);
 
   useEffect(() => {
-    api<SessionView>(`/sessions/${sessionId}`)
-      .then(setSession)
-      .catch((error) => setError(message(error)));
-  }, [sessionId]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     setValues({});
     setElapsed(0);
     setPlaying(false);
+    playingRef.current = false;
     heading.current?.focus();
-  }, [session?.position]);
+  }, [session.position]);
+
+  async function discard(reason: string) {
+    if (stopping.current) return;
+    stopping.current = true;
+    playingRef.current = false;
+    audio.current?.pause();
+    setPlaying(false);
+    setFailure(reason);
+    setBusy(true);
+    setDiscardError("");
+    try {
+      await api(`/sessions/${session.id}/discard`, "POST");
+      if (mounted.current) setDiscarded(true);
+    } catch (problem) {
+      // The last response can be saved even if its confirmation was lost.
+      const saved = await api<SessionView>(`/sessions/${session.id}`).catch(
+        () => null,
+      );
+      if (mounted.current && saved?.completed_at) {
+        setFailure("");
+        onUpdate(saved);
+      } else if (mounted.current) {
+        setDiscardError(message(problem));
+      }
+    } finally {
+      if (mounted.current) setBusy(false);
+      stopping.current = false;
+    }
+  }
 
   async function play() {
-    if (!session || !audio.current) return;
+    if (!session.clip || !audio.current || busy || playing || failure) return;
     setBusy(true);
-    setError("");
     try {
-      const updated = await api<SessionView>(
-        `/sessions/${sessionId}/play`,
-        "POST",
-        { position: session.position },
+      onUpdate(
+        await api<SessionView>(`/sessions/${session.id}/play`, "POST", {
+          position: session.position,
+        }),
       );
-      setSession(updated);
+      if (stopping.current || !mounted.current) return;
       audio.current.currentTime = 0;
-      await audio.current.play();
+      playingRef.current = true;
       setPlaying(true);
-    } catch (error) {
-      setError(
-        `${message(error)} Ask the researcher for assistance if playback was interrupted.`,
-      );
+      await audio.current.play();
+    } catch (problem) {
+      await discard(`Playback was interrupted. ${message(problem)}`);
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
   async function ended() {
-    if (!session) return;
+    playingRef.current = false;
     setPlaying(false);
+    if (failure || stopping.current) return;
     setBusy(true);
     try {
-      setSession(
-        await api<SessionView>(`/sessions/${sessionId}/ended`, "POST", {
+      onUpdate(
+        await api<SessionView>(`/sessions/${session.id}/ended`, "POST", {
           position: session.position,
         }),
       );
-    } catch (error) {
-      setError(message(error));
+    } catch (problem) {
+      await discard(message(problem));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
   async function submit() {
-    if (!session) return;
+    if (!session.clip?.playback.ended || playing || busy || failure) return;
     setBusy(true);
-    setError("");
     try {
-      setSession(
-        await api<SessionView>(`/sessions/${sessionId}/ratings`, "POST", {
+      onUpdate(
+        await api<SessionView>(`/sessions/${session.id}/ratings`, "POST", {
           position: session.position,
           values,
         }),
       );
-    } catch (error) {
-      setError(message(error));
+    } catch (problem) {
+      await discard(`The response could not be saved. ${message(problem)}`);
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
-  if (!session)
-    return (
-      <main className="participant">
-        <p role="status">{error || "Loading session…"}</p>
-        <a href="#">Return to researchers</a>
-      </main>
-    );
-  if (!session.clip)
+  if (failure)
     return (
       <main className="participant completion">
-        {session.sandbox && (
-          <p className="sandbox">Sandbox · disposable responses</p>
-        )}
-        <h1>Session complete</h1>
+        <h1>Session ended</h1>
+        <p role="alert">{failure}</p>
         <p>
-          Your ratings have been saved. Please return the device to the
-          researcher.
+          {discarded
+            ? "This attempt and its responses have been discarded. Please return the device to the researcher."
+            : "This attempt cannot continue. Its responses must be discarded before starting again."}
         </p>
-        <a href="#">Return to researchers</a>
+        {discardError && (
+          <p className="error" role="alert">
+            {discardError} Check the connection, then try discarding again.
+          </p>
+        )}
+        {discarded ? (
+          <button onClick={() => void onReturn()}>
+            Researcher: return to Setup
+          </button>
+        ) : (
+          <button disabled={busy} onClick={() => void discard(failure)}>
+            {busy ? "Discarding…" : "Discard session"}
+          </button>
+        )}
       </main>
     );
+  if (session.completed_at || !session.clip)
+    return (
+      <main className="participant completion">
+        <div className="completion-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32">
+            <path d="m8 16 5 5 11-12" />
+          </svg>
+        </div>
+        <h1>Thank you.</h1>
+        <p>
+          Your responses have been recorded. Please return the device to the
+          researcher.
+        </p>
+        <button className="secondary" onClick={() => void onReturn()}>
+          Researcher: return to Setup
+        </button>
+      </main>
+    );
+
   const { clip, experiment } = session;
-  const ready = clip.playback.ended;
+  const ready = clip.playback.ended && !playing && !busy;
   const canPlay = clip.playback.plays < experiment.max_plays;
   const ticks = Math.round(
     (experiment.scale.maximum - experiment.scale.minimum) /
@@ -126,24 +193,23 @@ export function Participant({ sessionId }: { sessionId: string }) {
       (experiment.scale.minimum + index * experiment.scale.step).toFixed(8),
     ),
   );
+  const order = session.dimension_order || [...dimensions];
+
   return (
     <main className="participant">
-      {session.sandbox && (
-        <p className="sandbox">Sandbox · disposable responses</p>
-      )}
       <div className="trial-heading">
         <h1 ref={heading} tabIndex={-1}>
-          Clip {session.position + 1}
+          Listen, then rate
         </h1>
         <span>
-          {session.position + 1} of {session.total}
+          Clip {session.position + 1} of {session.total}
         </span>
       </div>
       <progress
         className="session-progress"
         value={session.position}
         max={session.total}
-        aria-label="Session progress"
+        aria-label="Completed clips"
       />
       <p className="instructions">{experiment.instructions}</p>
       <section className="playback" aria-label="Listen to the audio">
@@ -152,130 +218,178 @@ export function Participant({ sessionId }: { sessionId: string }) {
           ref={audio}
           src={`/api/audio/${clip.id}`}
           preload="auto"
-          onEnded={ended}
+          onEnded={() => void ended()}
           onTimeUpdate={() => setElapsed(audio.current?.currentTime || 0)}
+          onPause={() => {
+            if (
+              playingRef.current &&
+              audio.current &&
+              !audio.current.ended &&
+              !stopping.current
+            ) {
+              void discard("Audio playback was interrupted.");
+            }
+          }}
           onError={() =>
-            setError(
-              "Audio could not be loaded. Ask the researcher to check the audio file.",
+            void discard(
+              "The audio could not be played. Ask the researcher to check the file before starting a new session.",
             )
           }
         />
         <button
+          className="listen-button"
           type="button"
-          onClick={play}
+          onClick={() => void play()}
           disabled={busy || playing || !canPlay}
         >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m8 5 11 7-11 7Z" />
+          </svg>
           {playing
-            ? "Playing…"
-            : ready
+            ? "Listening…"
+            : clip.playback.ended
               ? canPlay
-                ? "Play again"
-                : "Clip played"
+                ? "Listen again"
+                : "Listening complete"
               : "Listen to clip"}
         </button>
         <span role="status">
           {playing
-            ? `${Math.floor(elapsed)} / ${Math.ceil(clip.duration)} seconds`
-            : ready
-              ? "Listening complete. Enter your ratings below."
-              : canPlay
-                ? `${Math.ceil(clip.duration)} seconds · ${experiment.max_plays === 1 ? "One listen" : `Up to ${experiment.max_plays} listens`}`
-                : "Playback interrupted. Please ask the researcher for assistance."}
+            ? `${Math.floor(elapsed)} / ${Math.ceil(clip.duration)} seconds · Ratings follow playback`
+            : clip.playback.ended
+              ? "Now rate the emotion expressed by the speaker."
+              : `${Math.ceil(clip.duration)} seconds · ${experiment.max_plays === 1 ? "One listen" : `Up to ${experiment.max_plays} listens`}`}
         </span>
       </section>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        {dimensions.map((dimension) => (
-          <fieldset
-            key={dimension}
-            className="rating-scale"
-            disabled={!ready || busy || playing}
-          >
-            <legend>{dimension[0].toUpperCase() + dimension.slice(1)}</legend>
-            <div className="manikins" aria-hidden="true">
-              {[1, 2, 3, 4, 5].map((level) => (
-                <img
-                  key={level}
-                  src={`/sam/${dimension[0].toUpperCase() + dimension.slice(1)}-${level}.svg`}
-                  alt=""
-                />
-              ))}
-            </div>
-            <div className="anchors">
-              <span>{anchors[dimension][0]}</span>
-              <span>{anchors[dimension][1]}</span>
-            </div>
-            {choices.length <= 11 ? (
-              <div className="rating-choices">
-                {choices.map((choice) => (
-                  <label key={choice}>
-                    <input
-                      type="radio"
-                      name={dimension}
-                      value={choice}
-                      required
-                      checked={values[dimension] === choice}
-                      onChange={() =>
-                        setValues((previous) => ({
-                          ...previous,
-                          [dimension]: choice,
-                        }))
-                      }
-                    />
-                    <span>{choice}</span>
-                  </label>
+      {!clip.playback.ended || playing ? (
+        <div className="rating-placeholder" role="status">
+          The rating scales will appear after the clip finishes.
+        </div>
+      ) : (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          {order.map((dimension) => (
+            <fieldset
+              key={dimension}
+              className="rating-scale"
+              disabled={!ready}
+            >
+              <legend>{title(dimension)}</legend>
+              <div className="manikins" aria-hidden="true">
+                {[1, 2, 3, 4, 5].map((level) => (
+                  <img
+                    key={level}
+                    src={`/sam/${title(dimension)}-${level}.svg`}
+                    alt=""
+                  />
                 ))}
               </div>
-            ) : (
-              <label className="field">
-                <span>
-                  Rating ({experiment.scale.minimum}–{experiment.scale.maximum})
-                </span>
-                <input
-                  type="number"
-                  required
-                  min={experiment.scale.minimum}
-                  max={experiment.scale.maximum}
-                  step={experiment.scale.step}
-                  value={values[dimension] ?? ""}
-                  onChange={(event) =>
-                    setValues((previous) => ({
-                      ...previous,
-                      [dimension]: Number(event.target.value),
-                    }))
-                  }
-                />
-              </label>
-            )}
-          </fieldset>
-        ))}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="submit-row">
-          <small>Submitted ratings cannot be changed.</small>
+              <div className="anchors">
+                <span>{anchors[dimension][0]}</span>
+                <span>{anchors[dimension][1]}</span>
+              </div>
+              {choices.length <= 11 ? (
+                <div className="rating-choices">
+                  {choices.map((choice) => (
+                    <label key={choice}>
+                      <input
+                        type="radio"
+                        name={dimension}
+                        value={choice}
+                        required
+                        checked={values[dimension] === choice}
+                        onChange={() =>
+                          setValues((previous) => ({
+                            ...previous,
+                            [dimension]: choice,
+                          }))
+                        }
+                      />
+                      <span>{choice}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <label className="field">
+                  <span>
+                    Rating ({experiment.scale.minimum}–
+                    {experiment.scale.maximum})
+                  </span>
+                  <input
+                    type="number"
+                    required
+                    min={experiment.scale.minimum}
+                    max={experiment.scale.maximum}
+                    step={experiment.scale.step}
+                    value={values[dimension] ?? ""}
+                    onChange={(event) =>
+                      setValues((previous) => ({
+                        ...previous,
+                        [dimension]: Number(event.target.value),
+                      }))
+                    }
+                  />
+                </label>
+              )}
+            </fieldset>
+          ))}
+          <div className="submit-row">
+            <small>Submitted responses cannot be changed.</small>
+            <button
+              disabled={
+                !ready ||
+                dimensions.some((dimension) => values[dimension] === undefined)
+              }
+            >
+              {busy
+                ? "Saving…"
+                : session.position + 1 === session.total
+                  ? "Submit and finish"
+                  : "Submit and continue"}
+            </button>
+          </div>
+        </form>
+      )}
+      <details className="researcher-controls">
+        <summary>Researcher controls</summary>
+        {confirmEnd ? (
+          <div className="confirmation">
+            <p>
+              End this attempt? All responses from this session will be
+              discarded.
+            </p>
+            <div className="actions">
+              <button
+                className="danger"
+                disabled={busy || playing}
+                onClick={() =>
+                  void discard("The researcher ended this session.")
+                }
+              >
+                End and discard
+              </button>
+              <button
+                className="secondary"
+                onClick={() => setConfirmEnd(false)}
+              >
+                Keep collecting
+              </button>
+            </div>
+          </div>
+        ) : (
           <button
-            disabled={
-              !ready ||
-              busy ||
-              playing ||
-              dimensions.some((dimension) => values[dimension] === undefined)
-            }
+            className="link-button"
+            disabled={busy || playing}
+            onClick={() => setConfirmEnd(true)}
           >
-            {busy
-              ? "Saving…"
-              : session.position + 1 === session.total
-                ? "Submit and finish"
-                : "Submit and continue"}
+            End this session
           </button>
-        </div>
-      </form>
+        )}
+      </details>
     </main>
   );
 }

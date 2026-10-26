@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
 import { Field, ScaleFields, number } from "./components";
 import type {
@@ -12,16 +12,141 @@ import type {
 
 const template =
   "clip_id,path,valence,arousal,dominance\nclip-001,Audios/example.wav,4,4,4\n";
+const defaultInstructions =
+  "Listen to each complete clip. Then rate the emotion expressed by the speaker on all three scales.";
+
+function Protocol({ experiment }: { experiment: Experiment }) {
+  return (
+    <>
+      <dl className="protocol-summary">
+        <div>
+          <dt>Rating scale</dt>
+          <dd>
+            {experiment.scale.minimum}–{experiment.scale.maximum}
+          </dd>
+        </div>
+        <div>
+          <dt>Clip order</dt>
+          <dd>
+            {experiment.order === "random"
+              ? "Random per participant"
+              : "Pack order"}
+          </dd>
+        </div>
+        <div>
+          <dt>Listens per clip</dt>
+          <dd>{experiment.max_plays}</dd>
+        </div>
+      </dl>
+      <details className="secondary-details">
+        <summary>Participant instructions</summary>
+        <p className="instructions">{experiment.instructions}</p>
+      </details>
+    </>
+  );
+}
+
+function ClipList({
+  pack,
+  selected,
+  onSelect,
+}: {
+  pack: PackDetail;
+  selected?: string[];
+  onSelect?: (id: string, checked: boolean) => void;
+}) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <caption className="sr-only">
+          Clips in {pack.name}. Reference scores use the 0–1 scale.
+        </caption>
+        <thead>
+          <tr>
+            {onSelect && <th scope="col">Include</th>}
+            <th scope="col">Audio file</th>
+            <th scope="col">Length</th>
+            <th scope="col">Reference V / A / D</th>
+            <th scope="col">Listen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pack.clips.map((clip) => (
+            <tr key={clip.id}>
+              {onSelect && (
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={`Include ${clip.source_id}`}
+                    checked={selected?.includes(clip.id) ?? false}
+                    onChange={(event) =>
+                      onSelect(clip.id, event.target.checked)
+                    }
+                  />
+                </td>
+              )}
+              <th scope="row">{clip.source_id}</th>
+              <td>{clip.duration.toFixed(1)} s</td>
+              <td>
+                {number(clip.reference.normalized.valence)} /{" "}
+                {number(clip.reference.normalized.arousal)} /{" "}
+                {number(clip.reference.normalized.dominance)}
+              </td>
+              <td>
+                <audio
+                  controls
+                  preload="none"
+                  aria-label={`Listen to ${clip.source_id}`}
+                  src={`/api/audio/${clip.id}`}
+                  onPlay={(event) => {
+                    const current = event.currentTarget;
+                    document.querySelectorAll("audio").forEach((audio) => {
+                      if (audio !== current) audio.pause();
+                    });
+                  }}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export function Setup({
   catalog,
   reload,
+  onStart,
 }: {
   catalog: Catalog;
   reload: () => Promise<void>;
+  onStart: (session: SessionView) => void;
 }) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pollError, setPollError] = useState("");
+  const [participant, setParticipant] = useState("");
+  const [closing, setClosing] = useState(false);
+  const [experimentName, setExperimentName] = useState(
+    `Experiment ${catalog.experiments.length + 1}`,
+  );
+  const [packId, setPackId] = useState("");
+  const [instructions, setInstructions] = useState(defaultInstructions);
+  const [scale, setScale] = useState<Scale>({
+    minimum: 1,
+    maximum: 7,
+    step: 1,
+  });
+  const [order, setOrder] = useState<"random" | "fixed">("random");
+  const [maxPlays, setMaxPlays] = useState(1);
+  const [creatingPack, setCreatingPack] = useState(false);
+  const [packMethod, setPackMethod] = useState<"import" | "selection">(
+    "import",
+  );
   const [name, setName] = useState(`Audio Pack ${catalog.packs.length + 1}`);
-  const [dataset, setDataset] = useState("MSP-Podcast · version TBD · Test1");
+  const [dataset, setDataset] = useState("MSP-Podcast · Test1");
   const [sourceRoot, setSourceRoot] = useState("");
   const [archive, setArchive] = useState("");
   const [csv, setCsv] = useState("");
@@ -31,46 +156,139 @@ export function Setup({
     step: 1,
   });
   const [notes, setNotes] = useState("");
-  const [packId, setPackId] = useState("");
-  const [detail, setDetail] = useState<PackDetail | null>(null);
+  const [selectionPack, setSelectionPack] = useState<PackDetail | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [versionName, setVersionName] = useState("");
-  const [experimentName, setExperimentName] = useState(
-    `Experiment ${catalog.experiments.length + 1}`,
-  );
-  const [instructions, setInstructions] = useState(
-    "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue.",
-  );
-  const [scale, setScale] = useState<Scale>({
-    minimum: 1,
-    maximum: 7,
-    step: 1,
-  });
-  const [order, setOrder] = useState("random");
-  const [maxPlays, setMaxPlays] = useState(1);
-  const [experimentId, setExperimentId] = useState("");
-  const [participant, setParticipant] = useState("");
-  const [sandbox, setSandbox] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const activePack = packId || catalog.packs.at(-1)?.id || "";
-  const activeExperiment = experimentId || catalog.experiments.at(-1)?.id || "";
+  const [inspectedPack, setInspectedPack] = useState<PackDetail | null>(null);
+  const experimentForm = useRef<HTMLFormElement>(null);
+  const packCreator = useRef<HTMLDivElement>(null);
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
 
-  async function perform(action: () => Promise<void>) {
-    setBusy(true);
+  const openExperiment = catalog.experiments.find(
+    (experiment) => experiment.status === "open",
+  );
+  const closedExperiments = catalog.experiments.filter(
+    (experiment) => experiment.status === "closed",
+  );
+  const readyPacks = catalog.packs.filter(
+    (pack) => pack.preparation?.status === "ready",
+  );
+  const selectedPackId = readyPacks.some((pack) => pack.id === packId)
+    ? packId
+    : readyPacks[0]?.id || "";
+  const experimentPack = catalog.packs.find(
+    (pack) => pack.id === openExperiment?.pack_id,
+  );
+  const sessions = catalog.sessions.filter(
+    (session) => session.experiment_id === openExperiment?.id,
+  );
+  const completeCount = sessions.filter(
+    (session) => session.completed_at,
+  ).length;
+  const unfinished = sessions.find((session) => !session.completed_at);
+  const participantNames = [
+    ...new Set(sessions.map((session) => session.participant)),
+  ];
+  const hasRun = participantNames.some(
+    (name) =>
+      name.toLocaleLowerCase() === participant.trim().toLocaleLowerCase(),
+  );
+  const preparing = catalog.packs.some(
+    (pack) => pack.preparation?.status === "processing",
+  );
+
+  useEffect(() => {
+    if (!preparing) return;
+    let active = true;
+    let inFlight = false;
+    const timer = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        await reloadRef.current();
+        if (active) setPollError("");
+      } catch (error) {
+        if (active)
+          setPollError(`Progress could not refresh. ${message(error)}`);
+      } finally {
+        inFlight = false;
+      }
+    }, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [preparing]);
+
+  async function perform(
+    key: string,
+    action: () => Promise<void>,
+    refresh = true,
+  ) {
+    setBusy(key);
     setError("");
     setNotice("");
     try {
       await action();
-      await reload();
+      if (refresh) await reload();
     } catch (error) {
       setError(message(error));
+      if (key === "session") {
+        try {
+          await reload();
+        } catch (refreshError) {
+          setError(
+            `${message(error)} The session status could not be checked. Reload the app before trying again. ${message(refreshError)}`,
+          );
+        }
+      }
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
-  function templateDownload() {
+
+  function startPackCreation(
+    method: "import" | "selection" = "import",
+    pack?: PackDetail,
+  ) {
+    setPackMethod(method);
+    setName(`Audio Pack ${catalog.packs.length + 1}`);
+    setNotes("");
+    if (pack) {
+      setSelectionPack(pack);
+      setSelected(pack.items.map((item) => item.clip_id));
+    }
+    setCreatingPack(true);
+    window.setTimeout(
+      () =>
+        packCreator.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        }),
+      0,
+    );
+  }
+
+  function copyExperiment(experiment: Experiment) {
+    setExperimentName(`${experiment.name} · next`);
+    setPackId(experiment.pack_id);
+    setInstructions(experiment.instructions);
+    setScale({ ...experiment.scale });
+    setOrder(experiment.order);
+    setMaxPlays(experiment.max_plays);
+    setNotice(
+      "Settings copied. Review them before opening the next experiment.",
+    );
+    experimentForm.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    experimentForm.current
+      ?.querySelector("input")
+      ?.focus({ preventScroll: true });
+  }
+
+  function downloadTemplate() {
     const url = URL.createObjectURL(new Blob([template], { type: "text/csv" }));
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -78,26 +296,15 @@ export function Setup({
     anchor.click();
     URL.revokeObjectURL(url);
   }
-  async function viewPack(id: string) {
-    const value = await api<PackDetail>(`/packs/${id}`);
-    setDetail(value);
-    setSelected(value.items.map((item) => item.clip_id));
-  }
-  function copyExperiment(value: Experiment) {
-    setExperimentName(`${value.name} · revised`);
-    setPackId(value.pack_id);
-    setInstructions(value.instructions);
-    setScale(value.scale);
-    setOrder(value.order);
-    setMaxPlays(value.max_plays);
-    setNotice("Settings copied below. Saving creates a new experiment.");
-  }
+
   return (
-    <>
+    <div className="setup-page">
       <div className="page-heading">
         <div>
-          <h1>Study setup</h1>
-          <p>Choose the audio, save a protocol, then collect ratings.</p>
+          <h1>Setup</h1>
+          <p>
+            Prepare your audio, open an experiment, and welcome a participant.
+          </p>
         </div>
       </div>
       {error && (
@@ -110,415 +317,777 @@ export function Setup({
           {notice}
         </p>
       )}
-      <div className="setup-columns">
-        <section>
-          <h2>Import an Audio Pack</h2>
-          <p>
-            Use approved download links or an existing corpus folder. Only
-            selected clips become part of the pack.
-          </p>
+
+      {openExperiment ? (
+        <section
+          className="active-experiment"
+          aria-labelledby="open-experiment-heading"
+        >
+          <div className="section-heading experiment-header">
+            <div>
+              <h2 id="open-experiment-heading">{openExperiment.name}</h2>
+              <p>
+                {experimentPack?.name || "Audio Pack"} ·{" "}
+                {experimentPack?.items.length ?? 0}{" "}
+                {experimentPack?.items.length === 1 ? "clip" : "clips"} ·{" "}
+                {completeCount} completed {completeCount === 1 ? "run" : "runs"}
+              </p>
+            </div>
+            <span className="status-tag ready">Open</span>
+          </div>
+          <Protocol experiment={openExperiment} />
+          {unfinished && (
+            <div className="notice unfinished-attempt" role="status">
+              <h3>Unfinished attempt</h3>
+              <p>
+                {unfinished.participant} has an incomplete run. Discard this
+                attempt and its responses before starting a new participant or
+                closing the experiment.
+              </p>
+              <button
+                className="secondary"
+                disabled={!!busy}
+                onClick={() =>
+                  void perform("discard", async () => {
+                    await api(`/sessions/${unfinished.id}/discard`, "POST");
+                    setParticipant("");
+                    setNotice(
+                      "The unfinished attempt was discarded. You can start a new participant.",
+                    );
+                  })
+                }
+              >
+                {busy === "discard" ? "Discarding…" : "Discard attempt"}
+              </button>
+            </div>
+          )}
           <form
+            className="launch-form inline-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void perform(async () => {
-                const pack = await api<Pack>("/packs/import", "POST", {
-                  name,
-                  dataset,
-                  source_root: sourceRoot,
-                  archive_url: archive,
-                  csv,
-                  reference_scale: referenceScale,
-                  notes,
-                });
-                setPackId(pack.id);
-                setNotice(
-                  `${pack.name} saved with ${pack.items.length} clips.`,
-                );
-              });
+              if (unfinished) return;
+              void perform(
+                "session",
+                async () => {
+                  const session = await api<SessionView>("/sessions", "POST", {
+                    experiment_id: openExperiment.id,
+                    participant: participant.trim(),
+                  });
+                  onStart(session);
+                },
+                false,
+              );
             }}
           >
-            <Field label="Pack name">
+            <Field
+              label="Participant name"
+              hint={
+                hasRun
+                  ? "This name already has a run. Check that you have entered the next participant’s name."
+                  : "Enter the name to associate with this run."
+              }
+            >
               <input
                 required
-                value={name}
-                onChange={(event) => setName(event.target.value)}
+                maxLength={80}
+                autoComplete="off"
+                disabled={!!unfinished}
+                value={participant}
+                onChange={(event) => setParticipant(event.target.value)}
+                placeholder="Participant name"
               />
             </Field>
-            <Field label="Dataset, version, and partition">
-              <input
-                required
-                value={dataset}
-                onChange={(event) => setDataset(event.target.value)}
-              />
-            </Field>
-            <Field
-              label="Audio folder or base download URL"
-              hint="Relative paths in the CSV are resolved beneath this location."
-            >
-              <input
-                value={sourceRoot}
-                onChange={(event) => setSourceRoot(event.target.value)}
-                placeholder="/path/to/corpus or https://approved-source/"
-              />
-            </Field>
-            <Field
-              label="Archive download URL (optional)"
-              hint="A direct ZIP or TAR download. The backend reads the selected files from it."
-            >
-              <input
-                type="url"
-                value={archive}
-                onChange={(event) => setArchive(event.target.value)}
-              />
-            </Field>
-            <Field
-              label="Reference CSV"
-              hint="Columns: clip_id, path, valence, arousal, dominance. One selected clip per row."
-            >
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file)
-                    void file
-                      .text()
-                      .then(setCsv)
-                      .catch((error) => setError(message(error)));
-                }}
-              />
-            </Field>
-            <textarea
-              required
-              aria-label="Reference CSV contents"
-              rows={5}
-              value={csv}
-              onChange={(event) => setCsv(event.target.value)}
-              placeholder={template}
-              spellCheck={false}
-            />
-            <button
-              type="button"
-              className="secondary"
-              onClick={templateDownload}
-            >
-              Download CSV template
-            </button>
-            <h3>Reference annotation scale</h3>
-            <ScaleFields value={referenceScale} onChange={setReferenceScale} />
-            <Field label="Pack notes">
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                placeholder="Selection rationale, reference label source…"
-              />
-            </Field>
-            <button disabled={busy || (!sourceRoot && !archive)}>
-              {busy ? "Working…" : "Download / import pack"}
+            <button disabled={!!busy || !!unfinished || !participant.trim()}>
+              {busy === "session"
+                ? "Starting…"
+                : completeCount > 0
+                  ? "Run again"
+                  : "Start collecting"}
             </button>
           </form>
+          <div className="form-actions">
+            {!closing ? (
+              <button
+                className="link-button"
+                disabled={!!busy || !!unfinished}
+                onClick={() => setClosing(true)}
+              >
+                Close experiment
+              </button>
+            ) : (
+              <div
+                className="confirmation"
+                role="group"
+                aria-label="Close experiment confirmation"
+              >
+                <p>
+                  Close {openExperiment.name}? Its data will remain available,
+                  and no new participant runs can be started.
+                </p>
+                <div className="actions">
+                  <button
+                    className="danger"
+                    disabled={!!busy || !!unfinished}
+                    onClick={() =>
+                      void perform("close", async () => {
+                        await api(
+                          `/experiments/${openExperiment.id}/close`,
+                          "POST",
+                        );
+                        setClosing(false);
+                        setParticipant("");
+                        setExperimentName(
+                          `Experiment ${catalog.experiments.length + 1}`,
+                        );
+                        setNotice(
+                          `${openExperiment.name} is closed. Its results are available in Data.`,
+                        );
+                      })
+                    }
+                  >
+                    {busy === "close" ? "Closing…" : "Close experiment"}
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={!!busy}
+                    onClick={() => setClosing(false)}
+                  >
+                    Keep open
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </section>
-        <div>
-          <section>
-            <h2>Create an experiment</h2>
-            <p>
-              Each saved version keeps its Audio Pack and protocol unchanged.
+      ) : (
+        <section aria-labelledby="new-experiment-heading">
+          <div className="section-heading">
+            <div>
+              <h2 id="new-experiment-heading">Open an experiment</h2>
+              <p>
+                Choose a prepared Audio Pack. These settings stay fixed once the
+                experiment opens.
+              </p>
+            </div>
+          </div>
+          {!readyPacks.length && (
+            <p className="empty">
+              {preparing
+                ? "Your Audio Pack is preparing. You can open an experiment when it is ready."
+                : "Create an Audio Pack below to get started."}
             </p>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void perform(async () => {
-                  const result = await api<Experiment>("/experiments", "POST", {
-                    name: experimentName,
-                    pack_id: activePack,
+          )}
+          <form
+            ref={experimentForm}
+            className="narrow"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void perform("experiment", async () => {
+                const experiment = await api<Experiment>(
+                  "/experiments",
+                  "POST",
+                  {
+                    name: experimentName.trim(),
+                    pack_id: selectedPackId,
                     instructions,
                     scale,
                     order,
                     max_plays: maxPlays,
-                  });
-                  setExperimentId(result.id);
-                  setNotice(`${result.name} saved.`);
-                });
-              }}
-            >
-              <Field label="Experiment name">
-                <input
-                  required
-                  value={experimentName}
-                  onChange={(event) => setExperimentName(event.target.value)}
-                />
-              </Field>
-              <Field label="Audio Pack">
-                <select
-                  required
-                  value={activePack}
-                  onChange={(event) => setPackId(event.target.value)}
-                >
-                  <option value="">Select a pack</option>
-                  {catalog.packs.map((pack) => (
-                    <option key={pack.id} value={pack.id}>
-                      {pack.name} · {pack.items.length} clips
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Participant instructions">
-                <textarea
-                  required
-                  rows={3}
-                  value={instructions}
-                  onChange={(event) => setInstructions(event.target.value)}
-                />
-              </Field>
-              <h3>Participant rating scale</h3>
-              <ScaleFields value={scale} onChange={setScale} />
-              <div className="fields two">
-                <Field label="Clip order">
-                  <select
-                    value={order}
-                    onChange={(event) => setOrder(event.target.value)}
-                  >
-                    <option value="random">Random per participant</option>
-                    <option value="fixed">Pack order</option>
-                  </select>
-                </Field>
-                <Field label="Maximum listens per clip">
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    max={10}
-                    value={maxPlays}
-                    onChange={(event) =>
-                      setMaxPlays(Number(event.target.value))
-                    }
-                  />
-                </Field>
-              </div>
-              <button disabled={busy || !activePack}>
-                Save new experiment
-              </button>
-            </form>
-          </section>
-          <section>
-            <h2>Start a participant session</h2>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void perform(async () => {
-                  const session = await api<SessionView>("/sessions", "POST", {
-                    experiment_id: activeExperiment,
-                    participant,
-                    sandbox,
-                  });
-                  window.location.hash = `session/${session.id}`;
-                });
-              }}
-            >
-              <Field label="Experiment">
-                <select
-                  required
-                  value={activeExperiment}
-                  onChange={(event) => setExperimentId(event.target.value)}
-                >
-                  <option value="">Select an experiment</option>
-                  {catalog.experiments.map((experiment) => (
-                    <option key={experiment.id} value={experiment.id}>
-                      {experiment.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field
-                label="Participant code"
-                hint="Use a code such as P01; names are unnecessary."
-              >
-                <input
-                  required
-                  value={participant}
-                  onChange={(event) => setParticipant(event.target.value)}
-                  placeholder="P01"
-                />
-              </Field>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={sandbox}
-                  onChange={(event) => setSandbox(event.target.checked)}
-                />
-                Sandbox session · disposable responses
-              </label>
-              <button disabled={busy || !activeExperiment}>
-                {sandbox
-                  ? "Open sandbox participant view"
-                  : "Begin real participant session"}
-              </button>
-            </form>
-          </section>
-        </div>
-      </div>
-      <section>
-        <h2>Saved versions</h2>
-        {!catalog.packs.length && (
-          <p>No Audio Packs yet. Import your chosen clips above.</p>
-        )}
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Audio Pack</th>
-                <th>Dataset</th>
-                <th>Clips</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {catalog.packs.map((pack) => (
-                <tr key={pack.id}>
-                  <td>
-                    {pack.name}
-                    <small>{pack.id}</small>
-                  </td>
-                  <td>{pack.dataset}</td>
-                  <td>{pack.items.length}</td>
-                  <td>
-                    <button
-                      className="secondary"
-                      onClick={() => void perform(() => viewPack(pack.id))}
-                    >
-                      Inspect / select clips
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {catalog.experiments.length > 0 && (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Experiment</th>
-                  <th>Scale</th>
-                  <th>Order</th>
-                  <th>Listens</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {catalog.experiments.map((experiment) => (
-                  <tr key={experiment.id}>
-                    <td>
-                      {experiment.name}
-                      <small>{experiment.id}</small>
-                    </td>
-                    <td>
-                      {experiment.scale.minimum}–{experiment.scale.maximum}
-                    </td>
-                    <td>{experiment.order}</td>
-                    <td>{experiment.max_plays}</td>
-                    <td>
-                      <button
-                        className="secondary"
-                        onClick={() => copyExperiment(experiment)}
-                      >
-                        Copy settings
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      {detail && (
-        <section>
-          <h2>{detail.name}: clip selection</h2>
-          <p>
-            Select clips to create another pack without downloading them again.
-            The existing pack stays unchanged.
-          </p>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Select</th>
-                  <th>Clip</th>
-                  <th>Seconds</th>
-                  <th>Reference V / A / D (0–1)</th>
-                  <th>Audio</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.clips.map((clip) => (
-                  <tr key={clip.id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${clip.source_id}`}
-                        checked={selected.includes(clip.id)}
-                        onChange={(event) =>
-                          setSelected((previous) =>
-                            event.target.checked
-                              ? [...previous, clip.id]
-                              : previous.filter((id) => id !== clip.id),
-                          )
-                        }
-                      />
-                    </td>
-                    <td>{clip.source_id}</td>
-                    <td>{clip.duration.toFixed(1)}</td>
-                    <td>
-                      {number(clip.reference.normalized.valence)} /{" "}
-                      {number(clip.reference.normalized.arousal)} /{" "}
-                      {number(clip.reference.normalized.dominance)}
-                    </td>
-                    <td>
-                      <audio
-                        controls
-                        preload="none"
-                        src={`/api/audio/${clip.id}`}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <form
-            className="inline-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void perform(async () => {
-                const pack = await api<Pack>("/packs/selection", "POST", {
-                  name: versionName,
-                  parent_pack_id: detail.id,
-                  clip_ids: selected,
-                  notes,
-                });
-                setPackId(pack.id);
+                  },
+                );
+                setParticipant("");
                 setNotice(
-                  `${pack.name} created with ${pack.items.length} existing clips.`,
+                  `${experiment.name} is open. Enter a participant name to begin.`,
                 );
               });
             }}
           >
-            <Field label="New pack name">
-              <input
-                required
-                value={versionName}
-                onChange={(event) => setVersionName(event.target.value)}
-              />
-            </Field>
-            <button disabled={busy || !selected.length}>
-              Save selection ({selected.length})
-            </button>
+            <fieldset
+              disabled={!!busy || !readyPacks.length}
+              className="plain-fieldset"
+            >
+              <div className="fields two">
+                <Field label="Experiment name">
+                  <input
+                    required
+                    maxLength={100}
+                    value={experimentName}
+                    onChange={(event) => setExperimentName(event.target.value)}
+                  />
+                </Field>
+                <Field label="Audio Pack">
+                  <select
+                    required
+                    value={selectedPackId}
+                    onChange={(event) => setPackId(event.target.value)}
+                  >
+                    <option value="">Select a ready pack</option>
+                    {readyPacks.map((pack) => (
+                      <option key={pack.id} value={pack.id}>
+                        {pack.name} · {pack.items.length}{" "}
+                        {pack.items.length === 1 ? "clip" : "clips"}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <p className="protocol-preview">
+                {scale.minimum}–{scale.maximum} ratings ·{" "}
+                {order === "random" ? "Random clip order" : "Pack order"} ·{" "}
+                {maxPlays === 1
+                  ? "One listen per clip"
+                  : `${maxPlays} listens per clip`}
+              </p>
+              <details className="secondary-details">
+                <summary>Edit participant instructions and protocol</summary>
+                <Field label="Participant instructions">
+                  <textarea
+                    required
+                    rows={3}
+                    value={instructions}
+                    onChange={(event) => setInstructions(event.target.value)}
+                  />
+                </Field>
+                <fieldset>
+                  <legend>Rating scale</legend>
+                  <ScaleFields value={scale} onChange={setScale} />
+                </fieldset>
+                <div className="fields two">
+                  <Field label="Clip order">
+                    <select
+                      value={order}
+                      onChange={(event) =>
+                        setOrder(event.target.value as "random" | "fixed")
+                      }
+                    >
+                      <option value="random">Random per participant</option>
+                      <option value="fixed">Pack order</option>
+                    </select>
+                  </Field>
+                  <Field label="Listens per clip">
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={10}
+                      value={maxPlays}
+                      onChange={(event) =>
+                        setMaxPlays(Number(event.target.value))
+                      }
+                    />
+                  </Field>
+                </div>
+              </details>
+              <button disabled={!selectedPackId || !experimentName.trim()}>
+                {busy === "experiment" ? "Opening…" : "Open experiment"}
+              </button>
+            </fieldset>
           </form>
         </section>
       )}
-    </>
+
+      <section className="pack-library" aria-labelledby="audio-packs-heading">
+        <div className="section-heading">
+          <div>
+            <h2 id="audio-packs-heading">Audio Packs</h2>
+            <p>
+              Choose your clips once. All three models prepare their ratings
+              automatically.
+            </p>
+          </div>
+          <button
+            className="secondary"
+            disabled={!!busy || creatingPack}
+            onClick={() => startPackCreation()}
+          >
+            Create Audio Pack
+          </button>
+        </div>
+        {pollError && (
+          <div className="error" role="alert">
+            <p>{pollError}</p>
+            <button
+              className="secondary"
+              disabled={!!busy}
+              onClick={() =>
+                void perform(
+                  "refresh",
+                  async () => {
+                    await reload();
+                    setPollError("");
+                  },
+                  false,
+                )
+              }
+            >
+              Refresh progress
+            </button>
+          </div>
+        )}
+        {!catalog.packs.length ? (
+          <p className="empty">
+            No Audio Packs yet. Import your selected recordings and their
+            reference ratings.
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table className="pack-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">
+                    Audio Pack
+                  </th>
+                  <th scope="col" role="columnheader">
+                    Clips
+                  </th>
+                  <th scope="col" role="columnheader">
+                    Preparation
+                  </th>
+                  <th scope="col" role="columnheader">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {catalog.packs.map((pack) => {
+                  const preparation = pack.preparation;
+                  const status = preparation?.status || "unprepared";
+                  return (
+                    <tr key={pack.id} role="row">
+                      <th scope="row" role="rowheader">
+                        {pack.name}
+                        <small>{pack.dataset}</small>
+                      </th>
+                      <td className="pack-count" role="cell">
+                        {pack.items.length}
+                        <span className="pack-count-label">
+                          {" "}
+                          {pack.items.length === 1 ? "clip" : "clips"}
+                        </span>
+                      </td>
+                      <td className="pack-preparation" role="cell">
+                        <span className={`status-tag ${status}`}>
+                          {status === "ready"
+                            ? "Ready"
+                            : status === "processing"
+                              ? "Preparing"
+                              : status === "failed"
+                                ? "Needs attention"
+                                : "Not prepared"}
+                        </span>
+                        {status === "processing" && (
+                          <>
+                            <small>
+                              {preparation.completed} of {preparation.total}{" "}
+                              model ratings complete
+                            </small>
+                            <progress
+                              aria-label={`Preparing ${pack.name}`}
+                              value={preparation.completed}
+                              max={Math.max(1, preparation.total)}
+                            />
+                          </>
+                        )}
+                        {status === "failed" && (
+                          <small>
+                            {preparation.error ||
+                              "Some ratings could not be prepared. Retry to finish this pack."}
+                          </small>
+                        )}
+                      </td>
+                      <td className="pack-actions" role="cell">
+                        <div className="actions">
+                          <button
+                            className="secondary"
+                            disabled={!!busy}
+                            aria-expanded={inspectedPack?.id === pack.id}
+                            onClick={() => {
+                              if (inspectedPack?.id === pack.id)
+                                setInspectedPack(null);
+                              else
+                                void perform(
+                                  `inspect-${pack.id}`,
+                                  async () =>
+                                    setInspectedPack(
+                                      await api<PackDetail>(
+                                        `/packs/${pack.id}`,
+                                      ),
+                                    ),
+                                  false,
+                                );
+                            }}
+                          >
+                            {busy === `inspect-${pack.id}`
+                              ? "Loading…"
+                              : inspectedPack?.id === pack.id
+                                ? "Hide clips"
+                                : "View clips"}
+                          </button>
+                          {(status === "failed" || status === "unprepared") && (
+                            <button
+                              className="secondary"
+                              disabled={!!busy}
+                              onClick={() =>
+                                void perform(`prepare-${pack.id}`, async () => {
+                                  await api(
+                                    `/packs/${pack.id}/prepare`,
+                                    "POST",
+                                  );
+                                })
+                              }
+                            >
+                              {busy === `prepare-${pack.id}`
+                                ? "Starting…"
+                                : status === "failed"
+                                  ? "Retry preparation"
+                                  : "Prepare pack"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {inspectedPack && (
+          <div className="pack-inspector">
+            <div className="section-heading">
+              <div>
+                <h3>{inspectedPack.name}</h3>
+                <p>Reference ratings shown on the 0–1 scale.</p>
+              </div>
+              <button
+                className="secondary"
+                disabled={!!busy}
+                onClick={() => startPackCreation("selection", inspectedPack)}
+              >
+                Use these clips in a new pack
+              </button>
+            </div>
+            <ClipList pack={inspectedPack} />
+          </div>
+        )}
+
+        {creatingPack && (
+          <div ref={packCreator} className="pack-creator">
+            <div className="section-heading">
+              <h3>Create an Audio Pack</h3>
+              <button
+                className="link-button"
+                disabled={!!busy}
+                onClick={() => setCreatingPack(false)}
+              >
+                Cancel
+              </button>
+            </div>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void perform("pack", async () => {
+                  const pack =
+                    packMethod === "import"
+                      ? await api<Pack>("/packs/import", "POST", {
+                          name: name.trim(),
+                          dataset: dataset.trim(),
+                          source_root: sourceRoot.trim(),
+                          archive_url: archive.trim(),
+                          csv,
+                          reference_scale: referenceScale,
+                          notes,
+                        })
+                      : await api<Pack>("/packs/selection", "POST", {
+                          name: name.trim(),
+                          parent_pack_id: selectionPack?.id,
+                          clip_ids: selected,
+                          notes,
+                        });
+                  setPackId(pack.id);
+                  setCreatingPack(false);
+                  setCsv("");
+                  setNotice(
+                    `${pack.name} created. It will be ready to use when preparation finishes.`,
+                  );
+                });
+              }}
+            >
+              <fieldset className="plain-fieldset" disabled={!!busy}>
+                <div className="narrow">
+                  <Field label="Pack name">
+                    <input
+                      required
+                      maxLength={100}
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                  </Field>
+                  <fieldset className="method-switch">
+                    <legend>Choose your audio</legend>
+                    <label className="check">
+                      <input
+                        type="radio"
+                        name="pack-method"
+                        checked={packMethod === "import"}
+                        onChange={() => setPackMethod("import")}
+                      />
+                      Import new audio
+                    </label>
+                    <label className="check">
+                      <input
+                        type="radio"
+                        name="pack-method"
+                        checked={packMethod === "selection"}
+                        disabled={!catalog.packs.length}
+                        onChange={() => setPackMethod("selection")}
+                      />
+                      Select existing clips
+                    </label>
+                  </fieldset>
+                </div>
+                {packMethod === "import" ? (
+                  <div className="narrow">
+                    <Field label="Dataset, version, and partition">
+                      <input
+                        required
+                        maxLength={200}
+                        value={dataset}
+                        onChange={(event) => setDataset(event.target.value)}
+                      />
+                    </Field>
+                    <Field
+                      label="Audio folder or download location"
+                      hint="Use a local folder or approved base URL for the paths in your reference CSV."
+                    >
+                      <input
+                        value={sourceRoot}
+                        onChange={(event) => setSourceRoot(event.target.value)}
+                        placeholder="/path/to/audio or https://…"
+                      />
+                    </Field>
+                    <details className="secondary-details">
+                      <summary>Import from a ZIP or TAR download</summary>
+                      <Field label="Archive download URL">
+                        <input
+                          type="url"
+                          value={archive}
+                          onChange={(event) => setArchive(event.target.value)}
+                        />
+                      </Field>
+                    </details>
+                    <Field
+                      label="Reference CSV"
+                      hint="One row per clip, with clip_id, path, valence, arousal, and dominance columns."
+                    >
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          if (file)
+                            void file
+                              .text()
+                              .then(setCsv)
+                              .catch((error) => setError(message(error)));
+                        }}
+                      />
+                    </Field>
+                    <details className="secondary-details">
+                      <summary>Paste or inspect CSV contents</summary>
+                      <Field label="CSV contents">
+                        <textarea
+                          rows={6}
+                          value={csv}
+                          onChange={(event) => setCsv(event.target.value)}
+                          placeholder={template}
+                          spellCheck={false}
+                        />
+                      </Field>
+                    </details>
+                    {csv && <p className="muted">Reference CSV loaded.</p>}
+                    <button
+                      className="link-button"
+                      type="button"
+                      onClick={downloadTemplate}
+                    >
+                      Download CSV template
+                    </button>
+                    <details className="secondary-details">
+                      <summary>
+                        Reference annotation scale · {referenceScale.minimum}–
+                        {referenceScale.maximum}
+                      </summary>
+                      <ScaleFields
+                        value={referenceScale}
+                        onChange={setReferenceScale}
+                      />
+                    </details>
+                  </div>
+                ) : (
+                  <>
+                    <div className="narrow">
+                      <Field label="Source Audio Pack">
+                        <select
+                          value={selectionPack?.id || ""}
+                          onChange={(event) => {
+                            const id = event.target.value;
+                            if (!id) {
+                              setSelectionPack(null);
+                              setSelected([]);
+                              return;
+                            }
+                            void perform(
+                              "selection",
+                              async () => {
+                                const pack = await api<PackDetail>(
+                                  `/packs/${id}`,
+                                );
+                                setSelectionPack(pack);
+                                setSelected(
+                                  pack.items.map((item) => item.clip_id),
+                                );
+                              },
+                              false,
+                            );
+                          }}
+                        >
+                          <option value="">Choose a pack</option>
+                          {catalog.packs.map((pack) => (
+                            <option key={pack.id} value={pack.id}>
+                              {pack.name} · {pack.items.length}{" "}
+                              {pack.items.length === 1 ? "clip" : "clips"}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </div>
+                    {selectionPack && (
+                      <>
+                        <div className="selection-toolbar actions">
+                          <span>
+                            {selected.length} of {selectionPack.clips.length}{" "}
+                            {selectionPack.clips.length === 1
+                              ? "clip"
+                              : "clips"}{" "}
+                            selected
+                          </span>
+                          <button
+                            className="link-button"
+                            type="button"
+                            onClick={() =>
+                              setSelected(
+                                selectionPack.clips.map((clip) => clip.id),
+                              )
+                            }
+                          >
+                            Select all
+                          </button>
+                          <button
+                            className="link-button"
+                            type="button"
+                            onClick={() => setSelected([])}
+                          >
+                            Clear selection
+                          </button>
+                        </div>
+                        <ClipList
+                          pack={selectionPack}
+                          selected={selected}
+                          onSelect={(id, checked) =>
+                            setSelected((previous) =>
+                              checked
+                                ? [...previous, id]
+                                : previous.filter((value) => value !== id),
+                            )
+                          }
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+                <div className="narrow">
+                  <details className="secondary-details">
+                    <summary>Add pack notes</summary>
+                    <Field label="Selection notes">
+                      <textarea
+                        rows={2}
+                        value={notes}
+                        onChange={(event) => setNotes(event.target.value)}
+                        placeholder="Selection rationale or reference source"
+                      />
+                    </Field>
+                  </details>
+                </div>
+                <div className="actions">
+                  <button
+                    disabled={
+                      !name.trim() ||
+                      (packMethod === "import"
+                        ? !csv.trim() || (!sourceRoot.trim() && !archive.trim())
+                        : !selectionPack || !selected.length)
+                    }
+                  >
+                    {busy === "pack" ? "Creating pack…" : "Create Audio Pack"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setCreatingPack(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </fieldset>
+            </form>
+          </div>
+        )}
+      </section>
+
+      {closedExperiments.length > 0 && (
+        <section
+          className="experiment-history"
+          aria-labelledby="closed-experiments-heading"
+        >
+          <h2 id="closed-experiments-heading">Closed experiments</h2>
+          {closedExperiments
+            .slice()
+            .reverse()
+            .map((experiment) => {
+              const pack = catalog.packs.find(
+                (pack) => pack.id === experiment.pack_id,
+              );
+              const completed = catalog.sessions.filter(
+                (session) =>
+                  session.experiment_id === experiment.id &&
+                  session.completed_at,
+              ).length;
+              return (
+                <details key={experiment.id}>
+                  <summary>
+                    {experiment.name} · {completed} completed{" "}
+                    {completed === 1 ? "run" : "runs"}
+                  </summary>
+                  <p>
+                    {pack?.name || "Audio Pack"} · {pack?.items.length ?? 0}{" "}
+                    {pack?.items.length === 1 ? "clip" : "clips"}
+                  </p>
+                  <Protocol experiment={experiment} />
+                  {!openExperiment && (
+                    <button
+                      className="secondary"
+                      disabled={!!busy}
+                      onClick={() => copyExperiment(experiment)}
+                    >
+                      Copy settings for next experiment
+                    </button>
+                  )}
+                </details>
+              );
+            })}
+        </section>
+      )}
+    </div>
   );
 }

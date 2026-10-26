@@ -64,7 +64,6 @@ class ExperimentInput(Input):
 class SessionInput(Input):
     experiment_id: str
     participant: str = Field(min_length=1, max_length=80)
-    sandbox: bool = False
 
 
 class TrialInput(Input):
