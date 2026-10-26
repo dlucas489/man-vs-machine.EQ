@@ -1,6 +1,6 @@
 # Research data and workflow
 
-## Import an Audio Pack
+## Create an Audio Pack
 
 1. Obtain the dataset through its approved access process.
 2. Create a CSV containing the selected clips and their consensus reference ratings:
@@ -10,29 +10,43 @@ clip_id,path,valence,arousal,dominance
 MSP-PODCAST_example,Audios/MSP-PODCAST_example.wav,4.2,5.1,3.8
 ```
 
-The names above are illustrative. Use the actual filenames and labels supplied with your corpus version. The app deliberately does not assume a public MSP download API, infer held-out status, or invent reference labels. Record the dataset version and partition in the dataset field and the selection rationale in pack notes.
+The names above are illustrative. Use the actual filenames and labels supplied with your corpus version. The app does not assume a public MSP download API, infer held-out status, or invent reference labels. Record the dataset version and partition in the dataset field and the selection rationale in pack notes.
 
-3. In **Study setup**, provide one of:
+3. In **Setup → Create Audio Pack**, choose **Import new audio** and provide one of:
    - A local corpus folder; `path` is relative to it.
    - A base HTTP(S) download URL; `path` is appended to it.
    - A direct ZIP/TAR archive URL. Exact paths are preferred; a unique basename also works.
-4. Upload or paste the CSV, configure the **reference** scale, and import. Signed download links can be supplied; query strings and credentials are omitted from saved provenance. Login pages and browser cookies are not download APIs. If a source needs a special login flow, use an approved direct download link or a local corpus folder.
+4. Upload or paste the CSV, check the reference scale, and create the pack. Signed download links can be supplied; query strings and credentials are omitted from saved provenance. If a source needs a browser login, use an approved direct download link or a local corpus folder.
 
-The backend downloads material, reads selected archive members without extracting the archive, validates audio, records SHA-256 hashes, and stores the selected files once. Failed imports do not publish a pack; already copied content-addressed audio may remain for reuse. Browser playback requires a browser-supported audio encoding; WAV is the recommended corpus format.
+The backend validates audio, records SHA-256 hashes, and stores selected files once. Archives are read without extracting them. Failed audio imports do not publish a pack; copied content-addressed audio may remain for reuse. WAV is the recommended browser-compatible corpus format.
 
-To revise a selection, inspect a saved pack, select existing clips, and save a new pack. To add new clips, import a new CSV. Saved packs and reference records are immutable through the UI.
+To reuse recordings, choose **Select existing clips**, select a source pack, and save the desired subset as a new pack. Existing packs and reference records stay unchanged.
 
-## Configure and collect
+Creation also prepares audEERING, Odyssey, and Whisper scores for every clip. Existing saved scores are reused automatically; missing combinations run in the background. Setup shows preparation progress and errors. A pack becomes **Ready** only when every clip has all three scores. **Retry preparation** retains successful results. There is no model-selection step. All audio remains complete; select clips within Whisper's 3–15 second range.
 
-There is one current experiment configuration. Saving settings again updates that configuration rather than creating a new version. Audio Packs retain versioned clip selections. Finish or clear practice sessions before changing the protocol; existing submitted ratings retain their original scale, and existing sessions retain their assigned order.
+## Open an experiment
 
-The default is one listen, three ratings from 1 through 7, and submit/next. Order is randomized independently per session and saved before the first clip. Participants see five SAM visual anchors per dimension beside the configured numerical response scale. This is an adaptation to the configured scale, not a claim that the original instrument prescribed seven response choices. Review instructions and scale anchors with the group before real collection. Artwork attribution is in `THIRD_PARTY_NOTICES.md`.
+Choose a ready Audio Pack, name the experiment, and review the instructions, participant scale, clip order, and maximum listens. The defaults are 1–7 ratings, random clip order per participant, and one listen. Opening the experiment fixes its protocol, selected recordings, references, and model prediction records. Later pack preparation cannot change those comparisons.
 
-Use participant codes rather than names. Sessions default to **sandbox**; uncheck that option for real collection. No response is preselected. Each submission is saved immediately; a retry of the same submission is safe. Previous responses cannot be changed through the API.
+Only one experiment can be open at a time. **Close experiment** ends collection while retaining its data. A closed experiment cannot collect more participants; **Copy settings for next experiment** fills a new configuration for review before opening it.
 
-After an interrupted listen, a session that exhausted its playback allowance cannot replay that clip. Start a replacement session if necessary and account for the incomplete session when analyzing results. Browser refresh preserves assigned order and submitted responses; it does not restart a consumed listen. This is supervised local software, not a tamper-proof playback system.
+## Collect participant ratings
 
-The researcher **Sessions & sandbox** view can reopen sessions and clear disposable sandbox records. Real ratings have no delete/edit UI. The analysis excludes sandbox data unless explicitly included.
+Enter a participant name in Setup and choose **Start collecting**. Only one participant runs at a time. Collect hides researcher navigation and blocks navigation to Data or Setup until the researcher returns from the completion or discarded-session screen.
+
+Participants must finish listening before the three rating scales appear. The scales are also hidden during any allowed replay. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
+
+Clip order is saved for each run. VAD question order cycles through all six permutations across completed participant runs and stays fixed for every clip within a run. An interrupted attempt does not consume the next counterbalancing position.
+
+On completion, return the device to the researcher. Choose **Researcher: return to Setup**, enter the next participant name, and select **Run again**. Separate runs remain separate records even when a name is reused.
+
+There is no resume or recovery flow for an interrupted participant attempt. Reloading or leaving the app, a playback or submission failure, or **End and discard** ends the attempt and removes its responses. An unfinished attempt left by an interrupted process is discarded on startup. Start a fresh session after resolving the interruption. Completed sessions are retained and are the only participant records included in Data.
+
+## Explore Data
+
+Data opens the current experiment, or the most recently closed experiment when none is open. Choose another experiment from the selector. Search the audio list and select a recording for playback and its VAD graph.
+
+The graph compares ground truth, models, and participants on a normalized 0–1 scale. Models and participants default to arithmetic means of the available scores, with counts shown. The selectors switch either group to an individual model or participant and remain selected while moving between clips. Matching values stay visible through distinct shapes and horizontally separated markers. Missing scores say **Not collected**; values outside 0–1 are marked at the axis boundary and retain their exact numbers in the tables. Expand individual scores for full stored normalized and original values.
 
 ## CSV storage
 
@@ -55,17 +69,17 @@ The CSVs are the saved records. There are no underlying JSON research files or d
 - `GtruthV`, `GtruthA`, `GtruthD`.
 - `audEERING_V/A/D`, `Odyssey_V/A/D`, `Whisper_V/A/D`.
 - `P01V/A/D` through `P06V/A/D`, with additional participant columns if needed.
-- `D01V/A/D`, `D02V/A/D`, and so on for sandbox sessions.
+- Older workspaces may also contain `D01V/A/D`, `D02V/A/D`, and other legacy demo columns.
 
-Participant/demo columns use stable session identities. Clearing sandbox sessions does not reuse their numbers. Status and source-record/session columns identify the origin of each score. A participant code such as `DEMO-01` is preserved separately from its column identity `D01`.
+Participant columns use stable session identities, separate from the entered participant name. New runs use `P` identities; discarded identities are not reused. Status and source-record/session columns identify the origin of each score. Legacy demo records retain their original `D` identities when present.
 
-Pack membership is the semicolon-separated list of pack IDs selecting that audio row. Each pack's definition, ordered membership, and reference IDs are saved as CSV metadata. The current experiment's pack chooses the reference for its clips; otherwise the latest saved reference is displayed. Every reference remains in the detailed CSVs. The master shows the most recently saved prediction per model and includes its record ID; earlier model configurations remain in the detail CSV and the existing analysis view.
+Pack membership is the semicolon-separated list of pack IDs selecting that audio row. Each pack's definition, ordered membership, and reference IDs are saved as CSV metadata. The latest experiment's pack chooses the master's reference for its clips; otherwise the latest saved reference is displayed. Every reference remains in the detailed CSVs. The master shows the most recently saved prediction per model and includes its record ID; earlier configurations remain in the detail CSV. Data uses the reference and prediction records frozen when the selected experiment opened, so it can differ from the master's latest-score summary.
 
 ### Detailed clip tables
 
 Each saved reference, model prediction, and participant response has its own row with `record_type`, `rater_id`, `status`, normalized `V/A/D`, and original `raw_V/raw_A/raw_D`. Model rows retain exact checkpoint/configuration information, and participant rows retain session, original scale, trial position, and timestamps. A clip metadata row retains audio format and source provenance.
 
-To preserve the existing participant interface without extra storage files, these CSVs also contain operational metadata rows for packs, the current configuration, sessions (including order and playback progress), and model batches. A pack/configuration/batch is stored once in the CSV for its pack's first clip; a session is stored once in its first assigned clip. `record_type` distinguishes those rows from ratings. They do not contribute observations to metrics.
+These CSVs also contain operational metadata rows for packs, experiments (including lifecycle and frozen comparison records), sessions (including clip order, VAD order, and playback progress), and model batches. A pack/experiment/batch is stored once in the CSV for its pack's first clip; a session is stored once in its first assigned clip. `record_type` distinguishes those rows from ratings. They do not contribute observations to metrics.
 
 Metadata columns use paths such as `configuration/revision [str]` and `scale/minimum [int]`. The bracketed types preserve strings, numbers, booleans, nulls, and lists exactly when reopening a CSV. List indices appear in paths; container columns preserve empty lists/dictionaries. VAD columns remain ordinary numeric cells. An empty string is encoded as `\0`, and an initial backslash is escaped with another backslash. Irrelevant metadata columns may be empty; missing score cells use explicit tokens.
 
@@ -81,22 +95,32 @@ Metadata columns use paths such as `configuration/revision [str]` and `scale/min
 | `OUT_OF_RANGE` | The publisher returned a finite score outside 0–1; the original number is preserved. |
 | `NOT_APPLICABLE` | A field does not apply, or the clip was not assigned to that session. |
 
-Zero is always a numerical rating. Score cells never use empty strings or zero to mean missing. `INVALID` and `SKIPPED` are reserved for future explicit validation/exclusion workflows; the current API rejects invalid participant submissions before saving and does not offer a skip action. Demo exclusion is controlled by sandbox metadata, not by replacing valid numbers with a missing-value token.
+Zero is always a numerical rating. Score cells never use empty strings or zero to mean missing. `INVALID` and `SKIPPED` are reserved for future explicit validation/exclusion workflows; the current API rejects invalid participant submissions before saving and does not offer a skip action.
 
-### Saving and recovery
+### Saving and maintenance
 
 The app saves the detailed CSV first, then refreshes the master. Writes replace complete files atomically, and a local ignored lock serializes API/worker writes. The master is regenerated at startup, repairing an interruption between the two writes. After manual CSV changes or pulling research records, restart the app. Do not edit or pull into an actively collecting workspace. Master score cells are a summary; edit detailed records if a correction is intentionally required.
 
-Collect real sessions on one designated machine with one API process. Git does not coordinate simultaneous collection on multiple computers. Keep WAVs, all detailed CSVs, and the master together when moving the study. See the README for migration of older JSON workspaces.
+Collect participants on one designated machine with one API process. Git does not coordinate simultaneous collection on multiple computers. Keep WAVs, all detailed CSVs, and the master together when moving the study. See the README for migration of older JSON workspaces.
 
-The existing **Save database snapshot** button now creates a ZIP of the master and detailed CSVs. It does not include audio. **Export tables and figures** saves the current analysis selection as `ratings.csv`, `metrics.csv`, `selection.csv`, and PNG/PDF figures. Those optional exports/snapshots go in `data/experiments/exports/` and `data/experiments/snapshots/`; they are not additional underlying records. Neither action stages, commits, or pushes anything.
+Optional API exports remain available: `/api/snapshot` creates a ZIP of the master and detailed CSVs without audio; `/api/analysis/{experiment_id}/export` saves `ratings.csv`, `metrics.csv`, `selection.csv`, and PNG/PDF figures for its filters. These are not controls in the Data interface. Outputs go in `data/experiments/exports/` and `data/experiments/snapshots/`; they are not additional underlying records and do not change Git state.
 
 Include audio and supplied labels in repository sharing only where the dataset agreement permits it.
 
-## Comparisons
+## Explicit participant reset
 
-Reference and participant ratings retain their original values and scale. Normalization is `(value - minimum) / (maximum - minimum)`. Model outputs are named V/A/D fields; finite outputs outside the approximate 0–1 range are preserved and flagged instead of silently clipped.
+For an intentional one-time reset, stop the app and run this command from the project root:
 
-MAE and Lin's CCC are computed for each dimension against the pack's referenced consensus labels, using population moments consistently. Each participant session and model configuration is separate. Missing results are not filled in; N shows the paired count. CCC is undefined with fewer than two pairs or a zero denominator and is exported as null. Filtering by one clip consequently produces MAE but no CCC.
+```sh
+PYTHONPATH=backend .venv/bin/python -m app.clear_participants --confirm
+```
 
-The researcher filters affect both dashboard metrics and exports. Matching cached predictions count once per configuration/clip. Distinct checkpoint, preprocessing, library, or device configurations appear separately, even for the same model name. The detailed CSVs preserve raw and normalized ratings, reference values, session metadata, and model provenance. Metrics are calculated on request, not stored as canonical ratings; explicit exports can save a results snapshot.
+It deletes every participant session and rating, including completed and legacy demo runs. It preserves audio, references, model outputs, packs, and experiment configurations. Normal startup never runs this reset: it removes only unfinished attempts. Keep a copy of the CSVs first if these participant records need to be retained elsewhere.
+
+## Comparison calculations
+
+Reference and participant ratings retain their original values and scale. Normalization is `(value - minimum) / (maximum - minimum)`. Model outputs are named V/A/D fields; finite outputs outside the approximate 0–1 range are preserved and flagged instead of silently clipped. Per-clip means in Data are descriptive comparisons, calculated independently for each dimension from available scores.
+
+The analysis/export API also computes MAE and Lin's CCC for each dimension against the selected experiment's reference labels, using population moments consistently. Each participant session and model configuration is separate; only completed participant sessions contribute. Missing results are not filled in, and N shows the paired clip count. CCC is undefined with fewer than two pairs or a zero denominator and is exported as null. A one-clip selection therefore has absolute error but no CCC.
+
+Each experiment uses its frozen model prediction records; cached predictions are not duplicated as new observations. Detailed CSVs retain raw and normalized ratings, reference values, session metadata, and model provenance. Metrics are calculated on request, not stored as canonical ratings; explicit exports can save a results snapshot.

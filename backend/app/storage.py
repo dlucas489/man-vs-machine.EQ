@@ -119,7 +119,7 @@ class Store:
             experiment = records[("experiments", session["experiment_id"])]
             if "csv_rater_id" in session:
                 continue
-            prefix = "D" if session["sandbox"] else "P"
+            prefix = "D" if session.get("sandbox", False) else "P"
             session["csv_rater_id"] = f"{prefix}{next_ids[prefix]:02}"
             next_ids[prefix] += 1
             experiment[f"csv_next_{prefix}"] = next_ids[prefix]
@@ -196,6 +196,17 @@ class Store:
                 if key[0] not in ("participants", "sessions") or not record.get("sandbox")
             }
             self.persist(records)
+
+    def purge_participants(self):
+        """Explicit maintenance action; never called by normal startup."""
+        with self.writing():
+            records = self.records()
+            removed = sum(kind in ("sessions", "participants") for kind, _ in records)
+            records = {key: value for key, value in records.items() if key[0] != "participants"}
+            self.persist(records)
+            records = {key: value for key, value in records.items() if key[0] != "sessions"}
+            self.persist(records)
+        return removed
 
     def snapshot(self, destination):
         with self.writing():

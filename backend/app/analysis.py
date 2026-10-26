@@ -3,7 +3,8 @@
 import numpy as np
 import pandas as pd
 
-from .catalog import pack_detail
+from .inference import selected_predictions
+from .studies import completed_session
 from .config import DATA
 from .storage import atomic_csv, identifier, store, timestamp
 
@@ -11,16 +12,27 @@ DIMENSIONS = ("valence", "arousal", "dominance")
 
 
 def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=""):
-    experiment = store.get("experiments", experiment_id)
-    pack = pack_detail(experiment["pack_id"])
+    records = store.records()
+    experiment = records[("experiments", experiment_id)]
+    saved_pack = records[("packs", experiment["pack_id"])]
+    items = experiment.get("comparison_items", saved_pack["items"])
+    pack = {**saved_pack, "items": items, "clips": [
+        {**records[("clips", item["clip_id"])], "source_id": item["source_id"],
+         "reference": records[("reference", item["reference_id"])]}
+        for item in items
+    ]}
     references = {clip["id"]: clip for clip in pack["clips"]}
+    completed_sessions = {
+        record["id"]: record for (category, _), record in records.items()
+        if category == "sessions" and record["experiment_id"] == experiment_id
+        and completed_session(record, records)
+    }
     rows = []
     ratings = [
-        rating
-        for rating in store.list("participants")
-        if rating["experiment_id"] == experiment_id
+        rating for (category, _), rating in records.items()
+        if category == "participants" and rating["experiment_id"] == experiment_id
         and rating["clip_id"] in references
-        and (include_sandbox or not rating["sandbox"])
+        and rating["session_id"] in completed_sessions
     ]
     for rating in ratings:
         rows.append(
@@ -30,14 +42,16 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
                 "participant",
                 rating["session_id"],
                 rating["participant"],
-                rating["sandbox"],
+                False,
             )
         )
-    predictions = [
-        prediction
-        for prediction in store.list("predictions")
-        if prediction["clip_id"] in references
-    ]
+    if "comparison_items" in experiment:
+        prediction_ids = [prediction_id for item in items
+                          for prediction_id in item.get("prediction_ids", {}).values()]
+        predictions = [records[("predictions", prediction_id)]
+                       for prediction_id in prediction_ids]
+    else:
+        predictions = list(selected_predictions(saved_pack, records).values())
     for prediction in predictions:
         rows.append(
             make_row(
@@ -69,7 +83,7 @@ def comparison(experiment_id, include_sandbox=False, kind="", rater="", clip_id=
         if prediction["fingerprint"] in fingerprints
     }
     sessions = {
-        rater: store.get("sessions", rater)
+        rater: completed_sessions[rater]
         for rater in {row["rater"] for row in rows if row["kind"] == "participant"}
     }
     metrics = []

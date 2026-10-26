@@ -7,6 +7,13 @@ export type PackItem = {
   reference_id: string;
   source_id: string;
 };
+export type Preparation = {
+  status: "ready" | "processing" | "failed" | "unprepared";
+  completed: number;
+  total: number;
+  run_id?: string;
+  error?: string;
+};
 export type Pack = {
   id: string;
   name: string;
@@ -14,9 +21,11 @@ export type Pack = {
   notes: string;
   created_at: string;
   items: PackItem[];
+  preparation: Preparation;
 };
 export type Clip = {
   id: string;
+  name?: string;
   source_id: string;
   duration: number;
   reference: { raw: VAD; normalized: VAD };
@@ -30,24 +39,31 @@ export type Experiment = {
   scale: Scale;
   order: "random" | "fixed";
   max_plays: number;
+  status: "open" | "closed";
+  created_at: string;
+  closed_at: string | null;
 };
 export type SessionRecord = {
   id: string;
   participant: string;
+  csv_rater_id?: string;
   experiment_id: string;
-  sandbox: boolean;
   position: number;
   order: string[];
+  dimension_order: Dimension[];
   completed_at: string | null;
 };
 export type SessionView = {
   id: string;
   participant: string;
-  sandbox: boolean;
   position: number;
   total: number;
   completed_at: string | null;
-  experiment: Experiment;
+  dimension_order: Dimension[];
+  experiment: Pick<
+    Experiment,
+    "id" | "name" | "instructions" | "scale" | "order" | "max_plays"
+  >;
   clip: null | {
     id: string;
     duration: number;
@@ -78,10 +94,10 @@ export type Row = VAD & {
   kind: string;
   rater: string;
   label: string;
-  sandbox: boolean;
   record_id: string;
   clip_id: string;
   source_id: string;
+  outside_unit_interval?: boolean;
   reference_valence: number;
   reference_arousal: number;
   reference_dominance: number;
@@ -101,6 +117,7 @@ export type Metric = {
 };
 export type Analysis = {
   available_raters: { kind: string; rater: string; label: string }[];
+  sessions: Record<string, SessionRecord>;
   experiment: Experiment;
   pack: PackDetail;
   rows: Row[];

@@ -1,0 +1,506 @@
+import copy
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+from threading import Event
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from app import analysis, catalog, inference, main, storage, studies, worker
+from app.schemas import ExperimentInput, RatingInput, RunInput, SessionInput
+from app.storage import Store
+
+
+class StudyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.store = Store(root / "data", root / "runtime")
+        for module in (studies, analysis, catalog, inference, main, worker):
+            patcher = patch.object(module, "store", self.store)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        records = {}
+        for index in (1, 2):
+            clip_id = f"clip-{index}"
+            path = self.store.data / f"audio/files/{index}.wav"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(f"audio-{index}".encode())
+            records[("clips", clip_id)] = {
+                "id": clip_id, "file": f"audio/files/{index}.wav", "duration": 3,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+            records[("reference", f"ref-{index}")] = {
+                "id": f"ref-{index}", "clip_id": clip_id,
+                "raw": dict.fromkeys(studies.DIMENSIONS, 4),
+                "normalized": dict.fromkeys(studies.DIMENSIONS, 0.5),
+                "scale": {"minimum": 1, "maximum": 7, "step": 1},
+                "created_at": "2026-01-01", "source_id": f"Audio {index}",
+            }
+            for model in inference.MODELS:
+                prediction = self.prediction(clip_id, model)
+                records[("predictions", prediction["id"])] = prediction
+        records[("packs", "pack-1")] = {
+            "id": "pack-1", "name": "Test pack", "created_at": "2026-01-01",
+            "items": [{"clip_id": f"clip-{i}", "reference_id": f"ref-{i}",
+                       "source_id": f"Audio {i}"} for i in (1, 2)],
+        }
+        self.store.persist(records)
+
+    def prediction(self, clip_id, model, suffix="old", score=0.4):
+        return {
+            "id": f"prediction-{clip_id}-{model}-{suffix}", "clip_id": clip_id,
+            "model": model, "fingerprint": model + suffix,
+            "configuration": {"model": model, "revision": suffix},
+            "raw": dict.fromkeys(studies.DIMENSIONS, score),
+            "normalized": dict.fromkeys(studies.DIMENSIONS, score),
+            "created_at": "2026-01-01" if suffix == "old" else "2026-02-01",
+        }
+
+    def open(self, **fields):
+        return studies.create_experiment(ExperimentInput(
+            name="Test Run", pack_id="pack-1", order="fixed", **fields))
+
+    def start(self, experiment):
+        return studies.create_session(SessionInput(
+            experiment_id=experiment["id"], participant="Participant"))
+
+    def answer(self, session, position):
+        with patch.object(studies, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+            studies.start_playback(session["id"], position)
+        studies.finish_playback(session["id"], position)
+        return studies.submit_rating(session["id"], RatingInput(
+            position=position, values=dict.fromkeys(studies.DIMENSIONS, 4)))
+
+    def complete(self, session):
+        for position in range(session["total"]):
+            session = self.answer(session, position)
+        return session
+
+    def test_experiment_lock_close_and_frozen_scores(self):
+        experiment = self.open()
+        with self.assertRaisesRegex(ValueError, "Close the open"):
+            self.open()
+        with self.assertRaisesRegex(ValueError, "Finish or discard"):
+            session = self.start(experiment)
+            studies.close_experiment(experiment["id"])
+        with self.assertRaisesRegex(ValueError, "Finish or discard"):
+            self.start(experiment)
+        newer = self.prediction("clip-1", "wav2vec2", "new", 0.9)
+        self.store.save("predictions", newer)
+        result = analysis.comparison(experiment["id"])
+        self.assertEqual(len(result["rows"]), 6)
+        self.assertNotIn(newer["id"], {row["record_id"] for row in result["rows"]})
+        self.complete(session)
+        closed = studies.close_experiment(experiment["id"])
+        self.assertEqual(closed["status"], "closed")
+        self.assertEqual(studies.close_experiment(experiment["id"]), closed)
+        with self.assertRaisesRegex(ValueError, "Open an experiment"):
+            self.start(closed)
+        next_experiment = self.open()
+        self.assertNotEqual(next_experiment["id"], experiment["id"])
+        next_rows = analysis.comparison(next_experiment["id"])["rows"]
+        self.assertIn(newer["id"], {row["record_id"] for row in next_rows})
+        self.assertEqual(len(next_rows), 6)
+        self.assertEqual(len(analysis.comparison(experiment["id"])["rows"]), 8)
+
+    def test_missing_model_prevents_open(self):
+        records = self.store.records()
+        del records[("predictions", "prediction-clip-2-whisper-old")]
+        self.store.persist(records)
+        with self.assertRaisesRegex(ValueError, "all three model scores"):
+            self.open()
+
+    def test_listening_and_rating_are_separate_including_replay(self):
+        session = self.start(self.open(max_plays=2))
+        request = RatingInput(position=0, values=dict.fromkeys(studies.DIMENSIONS, 4))
+        with self.assertRaisesRegex(ValueError, "Listen to the complete"):
+            studies.submit_rating(session["id"], request)
+        studies.start_playback(session["id"], 0)
+        with self.assertRaisesRegex(ValueError, "Listen to the complete"):
+            studies.finish_playback(session["id"], 0)
+        with self.assertRaisesRegex(ValueError, "Finish the current listen"):
+            studies.start_playback(session["id"], 0)
+        saved = self.store.get("sessions", session["id"])
+        saved["playback"]["0"]["started_at"] = "2000-01-01T00:00:00+00:00"
+        self.store.save("sessions", saved)
+        studies.finish_playback(session["id"], 0)
+        with patch.object(studies, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+            studies.start_playback(session["id"], 0)
+        with self.assertRaisesRegex(ValueError, "Listen to the complete"):
+            studies.submit_rating(session["id"], request)
+        studies.finish_playback(session["id"], 0)
+        first = studies.submit_rating(session["id"], request)
+        self.assertEqual(studies.submit_rating(session["id"], request), first)
+        changed = RatingInput(position=0, values=dict.fromkeys(studies.DIMENSIONS, 5))
+        with self.assertRaisesRegex(ValueError, "cannot be modified"):
+            studies.submit_rating(session["id"], changed)
+
+    def test_only_complete_participants_contribute_and_discard_is_idempotent(self):
+        experiment = self.open()
+        session = self.start(experiment)
+        self.answer(session, 0)
+        self.assertFalse(any(row["kind"] == "participant"
+                             for row in analysis.comparison(experiment["id"])["rows"]))
+        models = copy.deepcopy(self.store.list("predictions"))
+        studies.discard_session(session["id"])
+        studies.discard_session(session["id"])
+        self.assertEqual(self.store.list("participants"), [])
+        self.assertEqual(self.store.list("predictions"), models)
+        replacement = self.start(experiment)
+        self.assertEqual(replacement["dimension_order"], session["dimension_order"])
+        self.complete(replacement)
+        rows = analysis.comparison(experiment["id"])["rows"]
+        self.assertEqual(sum(row["kind"] == "participant" for row in rows), 2)
+        with self.assertRaisesRegex(ValueError, "cannot be discarded"):
+            studies.discard_session(replacement["id"])
+
+    def test_six_question_orders_cycle_after_completed_participants(self):
+        experiment = self.open()
+        orders = []
+        for _ in range(7):
+            session = self.start(experiment)
+            orders.append(tuple(session["dimension_order"]))
+            self.complete(session)
+        self.assertEqual(set(orders[:6]), set(studies.QUESTION_ORDERS))
+        self.assertEqual(orders[0], orders[6])
+
+    def test_startup_closes_legacy_but_preserves_completed_ratings(self):
+        experiment = self.open()
+        completed = self.complete(self.start(experiment))
+        interrupted = self.start(experiment)
+        self.answer(interrupted, 0)
+        records = self.store.records()
+        legacy = records[("experiments", experiment["id"])]
+        del legacy["status"]
+        del legacy["comparison_items"]
+        self.store.persist(records)
+        studies.initialize()
+        self.assertEqual(self.store.get("experiments", experiment["id"])["status"], "closed")
+        self.assertEqual([session["id"] for session in self.store.list("sessions")], [completed["id"]])
+        self.assertEqual(len(self.store.list("participants")), 2)
+        before = self.store.records()
+        studies.initialize()
+        self.assertEqual(before, self.store.records())
+
+    def test_explicit_purge_preserves_every_nonparticipant_record(self):
+        experiment = self.open()
+        self.complete(self.start(experiment))
+        expected = {key: value for key, value in self.store.records().items()
+                    if key[0] not in ("sessions", "participants")}
+        self.assertEqual(self.store.purge_participants(), 3)
+        self.assertEqual(self.store.records(), expected)
+        self.assertEqual(self.store.purge_participants(), 0)
+
+    def test_ready_subset_reuses_scores_without_runtime_or_new_batch(self):
+        pack = self.store.get("packs", "pack-1")
+        subset = {**pack, "id": "pack-subset", "items": pack["items"][:1]}
+        self.store.save("packs", subset)
+        with patch.object(inference, "model_status") as status, patch.object(inference, "start_run") as start:
+            result = inference.prepare_pack(subset["id"])
+        status.assert_not_called()
+        start.assert_not_called()
+        self.assertEqual(result["preparation"], {"status": "ready", "completed": 3, "total": 3})
+
+    def test_prepare_route_and_delete_routes_use_current_lifecycle(self):
+        client = TestClient(main.app)
+        with patch.object(inference, "model_status") as status:
+            prepared = client.post("/api/packs/pack-1/prepare")
+        status.assert_not_called()
+        self.assertEqual(prepared.status_code, 200)
+        self.assertEqual(prepared.json()["preparation"]["status"], "ready")
+        experiment = self.open()
+        blocked = client.delete("/api/packs/pack-1")
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn(experiment["name"], blocked.json()["detail"])
+        self.assertEqual(client.delete(f"/api/experiments/{experiment['id']}").status_code, 200)
+        self.assertEqual(client.delete("/api/packs/pack-1").json(), {"deleted": "pack-1"})
+
+    def test_delete_experiment_removes_its_responses_and_keeps_other_studies(self):
+        experiment = self.open()
+        self.complete(self.start(experiment))
+        studies.close_experiment(experiment["id"])
+        other = self.open()
+        self.complete(self.start(other))
+        self.answer(self.start(other), 0)
+        before = self.store.records()
+        removed_sessions = {
+            record["id"] for (kind, _), record in before.items()
+            if kind == "sessions" and record["experiment_id"] == other["id"]
+        }
+        studies.delete_experiment(other["id"])
+        expected = {
+            key: record for key, record in before.items()
+            if key != ("experiments", other["id"])
+            and not (key[0] == "sessions" and record["id"] in removed_sessions)
+            and not (key[0] == "participants" and record["session_id"] in removed_sessions)
+        }
+        self.assertEqual(self.store.records(), expected)
+        self.assertEqual(len(analysis.comparison(experiment["id"])["rows"]), 8)
+        self.assertEqual(self.open()["status"], "open")
+
+    def test_delete_pack_preserves_shared_audio_and_scores(self):
+        pack = self.store.get("packs", "pack-1")
+        self.store.save("packs", {**pack, "id": "pack-subset", "parent_pack_id": pack["id"]})
+        self.store.save("runs", {
+            "id": "run-finished", "pack_id": pack["id"], "created_at": "2026-01-02",
+            "models": list(inference.MODELS), "status": "completed", "errors": [], "results": [],
+        })
+        before = self.store.records()
+        catalog.delete_pack(pack["id"])
+        self.assertEqual(self.store.records(), {
+            key: record for key, record in before.items()
+            if key not in (("packs", pack["id"]), ("runs", "run-finished"))
+        })
+        self.assertEqual(inference.prepare_pack("pack-subset")["preparation"]["status"], "ready")
+
+    def test_delete_pack_waits_for_live_preparation_but_cleans_interrupted_runs(self):
+        run = {
+            "id": "run-current", "pack_id": "pack-1", "created_at": "2026-01-02",
+            "models": list(inference.MODELS), "status": "running", "pid": os.getpid(),
+            "errors": [], "results": [],
+        }
+        self.store.save("runs", run)
+        before = self.store.records()
+        with self.assertRaisesRegex(ValueError, "finish preparing"):
+            catalog.delete_pack("pack-1")
+        self.assertEqual(self.store.records(), before)
+        run.pop("pid")
+        self.store.save("runs", run)
+        catalog.delete_pack("pack-1")
+        self.assertEqual(self.store.list("runs"), [])
+        self.assertEqual(self.store.list("packs"), [])
+
+    def test_interrupted_experiment_deletion_keeps_parent_records_until_dependents_are_gone(self):
+        experiment = self.open()
+        self.complete(self.start(experiment))
+        real_write = storage.atomic_csv
+
+        def fail_second_clip(path, columns, rows):
+            if path.name == "clip-2.csv":
+                raise OSError("simulated disk failure")
+            return real_write(path, columns, rows)
+
+        with patch.object(storage, "atomic_csv", side_effect=fail_second_clip):
+            with self.assertRaises(OSError):
+                studies.delete_experiment(experiment["id"])
+        records = self.store.records()
+        for (kind, _), record in records.items():
+            if kind == "participants":
+                self.assertIn(("sessions", record["session_id"]), records)
+            if kind == "sessions":
+                self.assertIn(("experiments", record["experiment_id"]), records)
+        studies.delete_experiment(experiment["id"])
+        self.assertEqual(self.store.list("experiments"), [])
+        self.assertEqual(self.store.list("sessions"), [])
+        self.assertEqual(self.store.list("participants"), [])
+
+    def test_prepare_failure_retains_pack_scores_and_retries_same_pack(self):
+        records = self.store.records()
+        del records[("predictions", "prediction-clip-2-whisper-old")]
+        self.store.persist(records)
+        with patch.object(inference, "start_run", side_effect=ValueError("Install models")):
+            result = inference.prepare_pack("pack-1")
+        self.assertEqual(result["preparation"]["status"], "failed")
+        self.assertEqual(result["preparation"]["completed"], 5)
+        self.assertEqual(len(self.store.list("packs")), 1)
+
+        def start(request, reuse_existing):
+            self.assertTrue(reuse_existing)
+            self.assertEqual(set(request.models), set(inference.MODELS))
+            run = {"id": "run-1", "created_at": "2026-01-02", "pack_id": request.pack_id,
+                   "models": request.models, "status": "running", "errors": [], "results": []}
+            self.store.save("runs", run)
+            return run
+
+        with patch.object(inference, "start_run", side_effect=start):
+            result = inference.prepare_pack("pack-1")
+        self.assertEqual(result["preparation"]["status"], "processing")
+        self.assertEqual(len(self.store.list("packs")), 1)
+        self.assertEqual(len(self.store.list("predictions")), 5)
+
+    def test_worker_only_computes_missing_model_clip(self):
+        records = self.store.records()
+        del records[("predictions", "prediction-clip-2-whisper-old")]
+        records[("runs", "run-1")] = {
+            "id": "run-1", "pack_id": "pack-1", "created_at": "2026-01-02",
+            "models": list(inference.MODELS), "device": "cpu", "reuse_existing": True,
+            "pid": os.getpid(), "status": "pending", "results": [], "errors": [], "checkpoints": {},
+        }
+        self.store.persist(records)
+        fake_torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False),
+                                     backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)))
+        assets = {"repositories": {name: {"revision": "test", "path": "/test"}
+                                    for name in inference.MODELS}}
+        with patch.dict("sys.modules", torch=fake_torch), \
+             patch.object(worker, "DATA", self.store.data), \
+             patch.object(worker, "installed_assets", return_value=assets), \
+             patch.object(worker.importlib.metadata, "version", return_value="test"), \
+             patch.object(worker.adapters, "load_adapter", return_value=lambda audio: [0.1, 0.2, 0.3]) as load, \
+             patch.object(worker.adapters, "load_audio", return_value=[0.0]):
+            worker.run_batch("run-1", registered=True)
+        load.assert_called_once_with("whisper", "/test", "test", "cpu")
+        run = self.store.get("runs", "run-1")
+        self.assertEqual(run["status"], "completed")
+        self.assertEqual(len(run["results"]), 6)
+        self.assertEqual(sum(item["cached"] for item in run["results"]), 5)
+        self.assertEqual(len(self.store.list("predictions")), 6)
+        self.assertEqual(inference.preparation(self.store.get("packs", "pack-1"))["status"], "ready")
+
+
+    def ready_final_response(self):
+        experiment = self.open()
+        session = self.start(experiment)
+        self.answer(session, 0)
+        with patch.object(studies, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+            studies.start_playback(session["id"], 1)
+        studies.finish_playback(session["id"], 1)
+        request = RatingInput(position=1, values=dict.fromkeys(studies.DIMENSIONS, 4))
+        return experiment, session, request
+
+    def test_failed_final_rating_write_cannot_publish_completion(self):
+        experiment, session, request = self.ready_final_response()
+        real_write = storage.atomic_csv
+
+        def fail_final_rating(path, columns, rows):
+            if path.name == "clip-2.csv":
+                raise OSError("simulated disk failure")
+            return real_write(path, columns, rows)
+
+        with patch.object(storage, "atomic_csv", side_effect=fail_final_rating):
+            with self.assertRaises(OSError):
+                studies.submit_rating(session["id"], request)
+        saved = self.store.get("sessions", session["id"])
+        self.assertIsNone(saved["completed_at"])
+        self.assertEqual(saved["position"], 1)
+        self.assertFalse(any(row["kind"] == "participant"
+                             for row in analysis.comparison(experiment["id"])["rows"]))
+        studies.initialize()
+        self.assertEqual(self.store.list("sessions"), [])
+        self.assertEqual(self.store.list("participants"), [])
+
+    def test_failed_completion_marker_can_retry_after_all_ratings_are_durable(self):
+        _, session, request = self.ready_final_response()
+        real_write = storage.atomic_csv
+
+        def fail_session_metadata(path, columns, rows):
+            if path.name == "clip-1.csv":
+                raise OSError("simulated disk failure")
+            return real_write(path, columns, rows)
+
+        with patch.object(storage, "atomic_csv", side_effect=fail_session_metadata):
+            with self.assertRaises(OSError):
+                studies.submit_rating(session["id"], request)
+        self.assertEqual(len(self.store.list("participants")), 2)
+        self.assertIsNone(self.store.get("sessions", session["id"])["completed_at"])
+        retried = studies.submit_rating(session["id"], request)
+        self.assertIsNotNone(retried["completed_at"])
+        studies.initialize()
+        self.assertEqual(len(self.store.list("sessions")), 1)
+        self.assertEqual(len(self.store.list("participants")), 2)
+
+    def test_invalid_old_completion_is_excluded_and_discarded_at_startup(self):
+        experiment, session, _ = self.ready_final_response()
+        saved = self.store.get("sessions", session["id"])
+        saved.update(position=2, completed_at="2026-01-01")
+        self.store.save("sessions", saved)
+        self.assertFalse(any(row["kind"] == "participant"
+                             for row in analysis.comparison(experiment["id"])["rows"]))
+        with self.assertRaisesRegex(ValueError, "attempt is incomplete"):
+            studies.session_view(session["id"])
+        studies.initialize()
+        self.assertEqual(self.store.list("sessions"), [])
+        self.assertEqual(self.store.list("participants"), [])
+
+    def test_interrupted_discard_does_not_leave_orphaned_ratings(self):
+        session = self.complete(self.start(self.open()))
+        saved = self.store.get("sessions", session["id"])
+        saved.update(position=1, completed_at=None)
+        self.store.save("sessions", saved)
+        real_write = storage.atomic_csv
+
+        def fail_second_clip(path, columns, rows):
+            if path.name == "clip-2.csv":
+                raise OSError("simulated disk failure")
+            return real_write(path, columns, rows)
+
+        with patch.object(storage, "atomic_csv", side_effect=fail_second_clip):
+            with self.assertRaises(OSError):
+                studies.discard_session(session["id"])
+        records = self.store.records()
+        for (kind, _), record in records.items():
+            if kind == "participants":
+                self.assertIn(("sessions", record["session_id"]), records)
+        self.store.rebuild()
+        studies.initialize()
+        self.assertEqual(self.store.list("sessions"), [])
+        self.assertEqual(self.store.list("participants"), [])
+
+    def test_orphan_pending_run_can_be_retried(self):
+        records = self.store.records()
+        del records[("predictions", "prediction-clip-2-whisper-old")]
+        records[("runs", "run-orphan")] = {
+            "id": "run-orphan", "pack_id": "pack-1", "created_at": "2026-01-02",
+            "models": list(inference.MODELS), "status": "pending", "errors": [], "results": [],
+        }
+        self.store.persist(records)
+        with patch.object(inference, "start_run") as start:
+            inference.prepare_pack("pack-1")
+        start.assert_called_once()
+        self.assertEqual(self.store.get("runs", "run-orphan")["status"], "interrupted")
+
+    def test_status_reader_cannot_interrupt_launch_before_pid_save(self):
+        launching = Event()
+        release_launch = Event()
+        reader_started = Event()
+        fake_process = Mock(pid=os.getpid())
+        fake_process.poll.return_value = None
+
+        def launch(*args, **kwargs):
+            launching.set()
+            if not release_launch.wait(5):
+                raise OSError("test launch timeout")
+            return fake_process
+
+        def read(run_id):
+            reader_started.set()
+            return inference.get_run(run_id)
+
+        with patch.object(inference, "model_status", return_value={"installed": True}), \
+             patch.object(inference, "RUNTIME", self.store.runtime), \
+             patch.object(inference.subprocess, "Popen", side_effect=launch), \
+             ThreadPoolExecutor(max_workers=2) as executor:
+            try:
+                started = executor.submit(inference.start_run, RunInput(pack_id="pack-1"), True)
+                self.assertTrue(launching.wait(2))
+                run_id = self.store.list("runs")[0]["id"]
+                inspected = executor.submit(read, run_id)
+                self.assertTrue(reader_started.wait(2))
+                with self.assertRaises(TimeoutError):
+                    inspected.result(timeout=0.1)
+            finally:
+                release_launch.set()
+            run = started.result(timeout=2)
+            observed = inspected.result(timeout=2)
+            inference.PROCESSES.pop(run["id"], None)
+        self.assertEqual(observed["status"], "pending")
+        self.assertEqual(observed["pid"], fake_process.pid)
+
+    def test_unregistered_child_cannot_revive_interrupted_run(self):
+        run = {"id": "run-orphan", "pack_id": "pack-1", "created_at": "2026-01-02",
+               "models": list(inference.MODELS), "status": "interrupted", "errors": [], "results": []}
+        self.store.save("runs", run)
+        with patch.object(worker, "installed_assets") as assets:
+            worker.run_batch(run["id"], registered=True)
+        assets.assert_not_called()
+        self.assertEqual(self.store.get("runs", run["id"]), run)
+
+
+if __name__ == "__main__":
+    unittest.main()

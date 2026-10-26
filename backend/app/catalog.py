@@ -57,6 +57,18 @@ def pack_detail(pack_id):
     }
 
 
+def rename_audio(clip_id, name):
+    name = name.strip()
+    if not 1 <= len(name) <= 200:
+        raise ValueError("Audio names must contain between 1 and 200 characters")
+    with store.writing():
+        records = store.records()
+        clip = records[("clips", clip_id)]
+        clip["name"] = name
+        store.persist(records)
+    return clip
+
+
 def import_pack(request: PackImport):
     if not request.source_root.strip() and not request.archive_url.strip():
         raise ValueError("Supply an audio folder, base URL, or archive URL")
@@ -226,3 +238,36 @@ def select_pack(request):
             "items": [item for item in parent["items"] if item["clip_id"] in chosen],
         },
     )
+
+
+def delete_pack(pack_id):
+    from .inference import runs
+
+    # An interrupted worker must not permanently prevent pack deletion.
+    runs()
+    with store.writing():
+        records = store.records()
+        records[("packs", pack_id)]
+        experiments = [
+            record["name"] for (kind, _), record in records.items()
+            if kind == "experiments" and record["pack_id"] == pack_id
+        ]
+        if experiments:
+            raise ValueError(
+                "Delete the experiments using this Audio Pack first: "
+                + ", ".join(experiments)
+            )
+        pack_runs = [
+            key for key, record in records.items()
+            if key[0] == "runs" and record["pack_id"] == pack_id
+        ]
+        if any(records[key]["status"] in ("pending", "running") for key in pack_runs):
+            raise ValueError("Wait for this Audio Pack to finish preparing before deleting it")
+        # Keep shared audio, references, and predictions available to other packs.
+        # Remove run records first because their CSV location depends on the pack.
+        for key in pack_runs:
+            del records[key]
+        store.persist(records)
+        del records[("packs", pack_id)]
+        store.persist(records)
+    return {"deleted": pack_id}

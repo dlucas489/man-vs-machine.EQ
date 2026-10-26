@@ -24,19 +24,18 @@ Open http://127.0.0.1:5173 once the terminal reports that the app is ready. Both
 - `backend/app/`: import, experiment, collection, inference, and analysis modules.
 - `frontend/src/`: participant and researcher interfaces.
 - `data/audio/files/`: selected audio recordings.
-- `data/ratings/master.csv`: one audio-first table of normalized reference, model, participant, and demo scores.
+- `data/ratings/master.csv`: one audio-first table of normalized reference, model, and participant scores.
 - `data/ratings/clips/`: one detailed CSV per audio clip, including ratings and collection metadata.
 
 Research records are stored in CSV. Detailed clip CSVs supply the scores. The master table is refreshed after every save and rebuilt at startup. 
 
 ## Workflow
 
-1. **Study setup:** import an Audio Pack from an approved source and a selected reference CSV. (Subject to change w/ MSP Podcast access)
-2. Save the current experiment settings: pack, instructions, scale, clip order, and replay policy. Saving again updates those settings.
-3. **Model predictions:** collect the three models' outputs before participant collection.
-4. Sandbox sessions are for reviewing the flow.
-5. **Review ratings:** filter by experiment, participant/model, and clip; listen and inspect records.
-6. Use the snapshot button for a ZIP of the CSV records.
+- **Data:** choose an experiment, search its audio, and select a recording to listen and compare VAD scores. The graph shows ground truth, the mean of the three models, and the mean of completed participant runs. Select an individual model or participant to inspect their scores.
+- **Setup:** create an Audio Pack from an approved source and reference CSV, or select existing clips. All three models prepare their scores automatically; saved scores are reused. Once the pack is ready, open an experiment with its instructions, scale, clip order, and replay limit. Those settings and its reference/model scores remain fixed. Enter a participant name to start collecting.
+- **Collect:** participants listen, then enter all three VAD ratings. Other screens stay inaccessible during collection. After completion, return to Setup, enter the next participant, and choose **Run again**. Interrupted attempts are discarded; start a fresh session.
+
+Only one experiment is open at a time. Close it when collection is finished; its data stays available. Copy its settings to prepare the next experiment. VAD question order cycles through six arrangements across participant runs and stays consistent within each run.
 
 See [data formats and collection procedure](docs/data.md) and [model setup and execution](docs/models.md).
 
@@ -52,7 +51,7 @@ Set `STUDY_DATA_DIR` first when using a separate folder. Migration verifies ever
 
 ## Development
 
-The frontend is organized by task: `Setup`, `Participant`, `Review`, `Models`, and `Sessions`. The backend separates storage, catalog import, studies, model adapters/worker, and analysis; `main.py` wires their HTTP routes. Storage regression checks use Python's unittest. No test CI is included.
+The frontend is organized around `Data`, `Setup`, and `Participant`, with `VadChart` rendering per-recording comparisons. The backend separates storage, catalog import, studies, model adapters/worker, and analysis; `main.py` wires their HTTP routes. Storage regression checks use Python's unittest. No test CI is included.
 
 ```sh
 npm run build
