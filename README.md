@@ -4,18 +4,22 @@ A local research app comparing three speech emotion models and participant ratin
 
 ## Setup
 
-Use Node.js 22 or newer, plus either uv or a Python installation with pip (the system Python on macOS is sufficient to bootstrap).
+Use Node.js 22 or newer and npm. From the project root:
 
 ```sh
-npm install
+npm run install
 npm run app
 ```
 
-`npm install` installs the frontend dependencies, creates `.venv`, and installs the Python application dependencies. Setup obtains Python 3.12 through uv if needed; uv itself is installed inside `.runtime/bootstrap/` when it is not already available. It does not change your system Python or install global Python packages. The first setup needs internet access.
+Installation streams package installation and download progress to the terminal. It installs the frontend, creates a local Python 3.12 environment, installs the application and inference packages, and downloads all three models plus their required backbones and the pinned Whisper wrapper. Model transfers show byte percentages; cached files are reused. The first installation needs internet access and roughly 12 GiB for model files, plus space for Python and packages. Interrupted model downloads resume when you rerun installation, and failures stop setup with the reported error.
 
-`npm run setup` is an alias for the complete installation. `npm run app` also repairs a missing Python environment or missing frontend dependencies before starting. Existing working environments are reused, with no activation command required. `STUDY_PYTHON` can select a Python executable with pip for bootstrapping uv.
+`npm install` also performs the complete installation. `npm run app` repairs missing packages or model files before starting, then reports the localhost URL after both services are ready. Subsequent starts check cached files without downloading weights or contacting Hugging Face. Models load into memory only when a prediction batch runs.
 
-Open http://127.0.0.1:5173. Both services bind to localhost. Stop both with Ctrl+C.
+Setup uses an existing uv installation when available and otherwise downloads the official uv bootstrap. Its tools and Python environment stay inside `.runtime/` and `.venv/`; model files use the standard Hugging Face cache (`HF_HOME` or `HF_HUB_CACHE` can relocate it). `.runtime/models/manifest.json` records the installed checkpoint and backbone revisions. Keep that manifest and the model cache for offline use. Delete the manifest and rerun installation to resolve newer checkpoints. `STUDY_PYTHON` can select a Python executable for bootstrapping.
+
+The setup scripts support Apple Silicon macOS, Windows, and Linux on platforms with Python/PyTorch wheels. Current PyTorch versions do not publish Intel macOS wheels, so automatic model setup reports that limitation before downloading Python/model packages. CPU inference is the default and requires no GPU; fresh Linux/Windows installations use CPU PyTorch wheels. macOS wheels support CPU and MPS where the machine supports it. Existing PyTorch installations are reused. GPU acceleration remains optional, and actual inference speed and memory needs depend on the machine; the large Whisper model may exceed the RAM available on smaller machines.
+
+Open http://127.0.0.1:5173 once the terminal reports that the app is ready. Both services bind to localhost. Stop both with Ctrl+C.
 
 ## Layout
 
@@ -59,6 +63,6 @@ npm run build
 
 The build checks TypeScript and bundles the frontend. Interactive development runs through `npm run app`; FastAPI's endpoint reference is available at http://127.0.0.1:8000/docs. The interface is intended for supervised localhost use, with no individual researcher accounts.
 
-Setup installs the pinned core dependency versions from `requirements.lock` and the local project in editable mode. On Windows, use `.venv\Scripts\python.exe` wherever a manual command below or in the model guide uses `.venv/bin/python`.
+Setup installs the pinned core dependency versions from `requirements.lock` and the local project with its inference dependencies in editable mode. On Windows, use `.venv\Scripts\python.exe` wherever a manual command below or in the model guide uses `.venv/bin/python`.
 
 `STUDY_DATA_DIR` and `STUDY_RUNTIME_DIR` can point to an isolated disposable workspace for manual checks. A separate [ten-clip demo Audio Pack](data/audio/DEMO.md) is included with illustrative reference ratings. These values are placeholders for trying the workflow, not validated emotion annotations or research results.

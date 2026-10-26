@@ -7,7 +7,13 @@
   "scripts": {
     "app": "node scripts/app.mjs",
     "build": "npm run build --workspace frontend",
-    "setup": "npm install",
-    "postinstall": "node scripts/setup.mjs"
+    "install": "node scripts/setup.mjs --install"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": false,
+    "fsevents@2.3.3": false
   }
 }

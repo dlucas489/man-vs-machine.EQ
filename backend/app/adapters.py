@@ -6,13 +6,10 @@ feature tensors follow the selected device instead of upstream's hardcoded CUDA.
 """
 
 import importlib.util
-from urllib.request import urlopen
 
 import numpy as np
 
-from .config import RUNTIME
-
-VOX_REVISION = "85100e60844a3f324a139e24fb9225aa6d8e45d1"
+from .model_assets import VOX_REVISION, WRAPPER, installed_assets
 PREPROCESSING = "mono-librosa16000-fullclip-v1"
 
 
@@ -27,7 +24,9 @@ def load_audio(path):
 
 def load_adapter(name, repository, revision, device):
     import torch
-    from transformers import AutoModelForAudioClassification, Wav2Vec2Processor
+    from transformers import AutoConfig, AutoModelForAudioClassification, Wav2Vec2Processor
+
+    assets = installed_assets()["repositories"]
 
     if device == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA is not available on this machine")
@@ -62,9 +61,9 @@ def load_adapter(name, repository, revision, device):
             def forward(self, input_values):
                 return self.classifier(self.wav2vec2(input_values)[0].mean(dim=1))
 
-        processor = Wav2Vec2Processor.from_pretrained(repository, revision=revision)
+        processor = Wav2Vec2Processor.from_pretrained(repository, local_files_only=True)
         model = (
-            EmotionModel.from_pretrained(repository, revision=revision)
+            EmotionModel.from_pretrained(repository, local_files_only=True)
             .eval()
             .to(device)
         )
@@ -76,12 +75,16 @@ def load_adapter(name, repository, revision, device):
             return result
 
     elif name == "wavlm":
+        configuration = AutoConfig.from_pretrained(
+            repository, trust_remote_code=True, local_files_only=True
+        )
+        configuration.ssl_type = assets["wavlm-backbone"]["path"]
         model = (
             AutoModelForAudioClassification.from_pretrained(
                 repository,
-                revision=revision,
-                code_revision=revision,
+                config=configuration,
                 trust_remote_code=True,
+                local_files_only=True,
             )
             .eval()
             .to(device)
@@ -103,18 +106,35 @@ def load_adapter(name, repository, revision, device):
             return result
 
     else:
-        source = RUNTIME / "vox-profile" / VOX_REVISION / "whisper_emotion_dim.py"
-        if not source.exists():
-            source.parent.mkdir(parents=True, exist_ok=True)
-            url = f"https://raw.githubusercontent.com/tiantiaf0627/vox-profile-release/{VOX_REVISION}/src/model/emotion/whisper_emotion_dim.py"
-            with urlopen(url, timeout=120) as response:
-                content = response.read()
-            source.write_bytes(content)
+        source = WRAPPER
         spec = importlib.util.spec_from_file_location("vox_emotion_dim", source)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        # The pinned publisher constructor calls these classes with repository IDs.
+        # Resolve those nested loads to the exact installed snapshots as well.
+        class LocalFeatureExtractor:
+            @staticmethod
+            def from_pretrained(repository_id, **kwargs):
+                name = "whisper-processor" if repository_id == "openai/whisper-tiny" else "whisper-backbone"
+                return feature_extractor.from_pretrained(
+                    assets[name]["path"], local_files_only=True, **kwargs
+                )
+
+        class LocalWhisperModel:
+            @staticmethod
+            def from_pretrained(repository_id, **kwargs):
+                if repository_id != "openai/whisper-large-v3":
+                    raise ValueError(f"Unexpected Whisper backbone: {repository_id}")
+                return whisper_model.from_pretrained(
+                    assets["whisper-backbone"]["path"], local_files_only=True, **kwargs
+                )
+
+        feature_extractor = module.AutoFeatureExtractor
+        whisper_model = module.WhisperModel
+        module.AutoFeatureExtractor = LocalFeatureExtractor
+        module.WhisperModel = LocalWhisperModel
         model = (
-            module.WhisperWrapper.from_pretrained(repository, revision=revision)
+            module.WhisperWrapper.from_pretrained(repository, local_files_only=True)
             .eval()
             .to(device)
         )

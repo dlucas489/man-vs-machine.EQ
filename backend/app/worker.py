@@ -12,14 +12,14 @@ from pathlib import Path
 
 from . import adapters
 from .config import DATA
-from .inference import MODELS
+from .model_assets import MODELS, installed_assets
 from .storage import store, timestamp
 
 
 def run_batch(run_id):
-    from huggingface_hub import HfApi
     import torch
 
+    assets = installed_assets()["repositories"]
     run = store.get("runs", run_id)
     for _ in range(100):
         if run.get("pid"):
@@ -46,9 +46,8 @@ def run_batch(run_id):
             predictor = None
             try:
                 metadata = MODELS[name]
-                revision = (
-                    HfApi().model_info(metadata["repository"], revision="main").sha
-                )
+                asset = assets[name]
+                revision = asset["revision"]
                 configuration = {
                     "model": name,
                     "repository": metadata["repository"],
@@ -58,6 +57,11 @@ def run_batch(run_id):
                     "versions": versions,
                     "device": run["device"],
                     "output_order": metadata["order"],
+                    "backbone_revisions": {
+                        key: value["revision"]
+                        for key, value in assets.items()
+                        if key.startswith(name + "-")
+                    },
                 }
                 if name == "whisper":
                     configuration["upstream_revision"] = adapters.VOX_REVISION
@@ -109,7 +113,7 @@ def run_batch(run_id):
                     try:
                         if predictor is None:
                             predictor = adapters.load_adapter(
-                                name, metadata["repository"], revision, run["device"]
+                                name, asset["path"], revision, run["device"]
                             )
                         values = predictor(adapters.load_audio(DATA / clip["file"]))
                         if len(values) != 3 or not all(

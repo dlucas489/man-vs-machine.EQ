@@ -52,14 +52,12 @@ export function Models({
       {!catalog.inference.installed && (
         <div className="notice">
           <p>
-            Model dependencies are not installed in this environment. The rest
-            of the application remains available.
+            Model packages or downloaded files are missing in this environment.
           </p>
-          <p>In the activated Python environment, run:</p>
-          <code>python -m pip install -e ".[models]"</code>
+          <p>From the project root, run:</p>
+          <code>npm run install</code>
           <p>
-            Then refresh this page. Initial inference downloads the model
-            weights.
+            Then restart the app with npm run app and refresh this page.
           </p>
         </div>
       )}

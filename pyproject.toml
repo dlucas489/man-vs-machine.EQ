@@ -22,7 +22,7 @@ dependencies = [
 models = [
   "torch>=2.6,<3",
   "transformers==4.45.2",
-  "huggingface-hub>=0.27,<1",
+  "huggingface-hub==0.36.2",
   "librosa>=0.10.2,<1",
   "loralib==0.1.2",
 ]

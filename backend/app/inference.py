@@ -6,24 +6,10 @@ import subprocess
 import sys
 
 from .config import ROOT, RUNTIME
+from .model_assets import MODELS, installed_assets
 from .storage import identifier, store, timestamp
 
 PROCESSES = {}
-
-MODELS = {
-    "wav2vec2": {
-        "repository": "audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim",
-        "order": ["arousal", "dominance", "valence"],
-    },
-    "wavlm": {
-        "repository": "3loi/SER-Odyssey-Baseline-WavLM-Multi-Attributes",
-        "order": ["arousal", "dominance", "valence"],
-    },
-    "whisper": {
-        "repository": "tiantiaf/whisper-large-v3-msp-podcast-emotion-dim",
-        "order": ["arousal", "valence", "dominance"],
-    },
-}
 
 
 def model_status():
@@ -31,6 +17,10 @@ def model_status():
         importlib.util.find_spec(name) is not None
         for name in ("torch", "transformers", "librosa", "loralib")
     )
+    try:
+        installed_assets()
+    except ValueError:
+        ready = False
     return {"installed": ready, "models": MODELS}
 
 
@@ -38,7 +28,7 @@ def start_run(request):
     store.get("packs", request.pack_id)
     if not model_status()["installed"]:
         raise ValueError(
-            'Install the optional model dependencies first: python -m pip install -e ".[models]"'
+            "Model installation is incomplete. Run npm run install, then restart the app."
         )
     with store.lock:
         for run in runs():
