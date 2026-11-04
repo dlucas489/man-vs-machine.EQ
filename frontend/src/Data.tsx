@@ -513,7 +513,7 @@ export function Data({
                 </div>
                 <div className="table-wrap score-table">
                   <table>
-                    <caption>Normalized scores · rounded to 3 decimals</caption>
+                    <caption>Normalized scores · rounded to the nearest thousandth</caption>
                     <thead>
                       <tr>
                         <th scope="col">Source</th>
