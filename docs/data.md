@@ -26,7 +26,7 @@ Creation also prepares audEERING, Odyssey, and Whisper scores for every clip. Ex
 
 ## Open an experiment
 
-Choose a ready Audio Pack, name the experiment, and review the instructions, participant scale, clip order, and maximum listens. The defaults are 1–7 ratings, random clip order per participant, and one listen. Opening the experiment fixes its protocol, selected recordings, references, and model prediction records. Later pack preparation cannot change those comparisons.
+Choose a ready Audio Pack, name the experiment, and review the instructions, participant scale, clip order, VAD input order, and maximum listens. The defaults are 1–7 ratings, random clip order per participant, fixed Valence → Arousal → Dominance input order, and one listen. Under **Edit participant instructions and protocol**, clip order and VAD input order can each be set to fixed or random independently. Opening the experiment fixes its protocol, selected recordings, references, and model prediction records. Later pack preparation cannot change those comparisons.
 
 Only one experiment can be open at a time. **Close experiment** ends collection while retaining its data. A closed experiment cannot collect more participants; **Copy settings for next experiment** fills a new configuration for review before opening it.
 
@@ -36,7 +36,7 @@ Enter a participant name in Setup and choose **Start collecting**. Only one part
 
 The three rating scales remain visible before and during playback, with their inputs disabled until the clip finishes. During an allowed replay, inputs lock again and retain any selected ratings. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
 
-Clip order is saved for each run. VAD question order cycles through all six permutations across completed participant runs and stays fixed for every clip within a run. An interrupted attempt does not consume the next counterbalancing position.
+Clip order and VAD input order are saved for each run. Random VAD input order is shuffled once per participant and stays fixed for every clip within that run; different participants can receive the same order. Fixed input order always presents Valence, Arousal, then Dominance. Experiments saved before this setting was introduced retain their cycle through all six permutations across completed participant runs; an interrupted attempt does not consume their next counterbalancing position. Copying an older experiment’s settings selects random VAD input order for the new experiment.
 
 On completion, return the device to the researcher. Choose **Researcher: return to Setup**, enter the next participant name, and select **Run again**. Separate runs remain separate records even when a name is reused.
 

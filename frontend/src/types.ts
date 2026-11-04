@@ -38,6 +38,7 @@ export type Experiment = {
   instructions: string;
   scale: Scale;
   order: "random" | "fixed";
+  input_order?: "random" | "fixed";
   max_plays: number;
   status: "open" | "closed";
   created_at: string;

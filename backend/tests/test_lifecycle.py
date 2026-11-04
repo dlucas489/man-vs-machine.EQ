@@ -218,6 +218,9 @@ class StudyTests(unittest.TestCase):
 
     def test_six_question_orders_cycle_after_completed_participants(self):
         experiment = self.open()
+        # Experiments saved before input-order configuration keep their protocol.
+        del experiment["input_order"]
+        self.store.save("experiments", experiment)
         orders = []
         for _ in range(7):
             session = self.start(experiment)
@@ -225,6 +228,63 @@ class StudyTests(unittest.TestCase):
             self.complete(session)
         self.assertEqual(set(orders[:6]), set(studies.QUESTION_ORDERS))
         self.assertEqual(orders[0], orders[6])
+
+    def test_clip_and_input_order_are_independent_and_persisted(self):
+        for clip_order in ("fixed", "random"):
+            for input_order in ("fixed", "random"):
+                with self.subTest(clip_order=clip_order, input_order=input_order):
+                    with TestClient(main.app) as client:
+                        response = client.post("/api/experiments", json={
+                            "name": "Order test", "pack_id": "pack-1",
+                            "order": clip_order, "input_order": input_order,
+                        })
+                        self.assertEqual(response.status_code, 200)
+                        experiment = response.json()
+                        self.assertEqual(experiment["input_order"], input_order)
+                        self.store.rebuild()
+                        self.assertEqual(self.store.get("experiments", experiment["id"])[
+                            "input_order"], input_order)
+                        with patch.object(studies.random, "SystemRandom") as rng:
+                            rng.return_value.shuffle.side_effect = lambda items: items.reverse()
+                            for _ in range(2):
+                                session = self.start(experiment)
+                                expected_clips = ["clip-1", "clip-2"]
+                                expected_dimensions = list(studies.DIMENSIONS)
+                                if clip_order == "random":
+                                    expected_clips.reverse()
+                                if input_order == "random":
+                                    expected_dimensions.reverse()
+                                saved = self.store.get("sessions", session["id"])
+                                self.assertEqual(saved["order"], expected_clips)
+                                self.assertEqual(session["dimension_order"], expected_dimensions)
+                                for position in range(session["total"]):
+                                    session = self.answer(session, position)
+                                    self.store.rebuild()
+                                    response = client.get(f"/api/sessions/{session['id']}")
+                                    self.assertEqual(response.status_code, 200)
+                                    self.assertEqual(response.json()["dimension_order"],
+                                                     expected_dimensions)
+                            # Each enabled order is shuffled only once per new run.
+                            self.assertEqual(rng.return_value.shuffle.call_count,
+                                             2 * ((clip_order == "random") +
+                                                  (input_order == "random")))
+                        studies.close_experiment(experiment["id"])
+
+    def test_input_order_defaults_to_fixed_and_rejects_invalid_options(self):
+        experiment = self.open()
+        self.assertEqual(experiment["input_order"], "fixed")
+        for _ in range(2):
+            session = self.start(experiment)
+            self.assertEqual(session["dimension_order"], list(studies.DIMENSIONS))
+            self.complete(session)
+        before = self.store.records()
+        with TestClient(main.app) as client:
+            for invalid in ("unknown", None, True, ["valence", "arousal", "dominance"]):
+                response = client.post("/api/experiments", json={
+                    "name": "Invalid", "pack_id": "pack-1", "input_order": invalid,
+                })
+                self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.store.records(), before)
 
     def test_startup_closes_legacy_but_preserves_completed_ratings(self):
         experiment = self.open()

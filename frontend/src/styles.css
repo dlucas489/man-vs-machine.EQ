@@ -732,6 +732,9 @@ button.name-save {
   font-size: 0.875rem;
   color: var(--muted);
 }
+.protocol-orders {
+  align-items: start;
+}
 .launch-form {
   max-width: 650px;
   padding-top: 0.5rem;
