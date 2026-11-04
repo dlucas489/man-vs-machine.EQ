@@ -164,15 +164,21 @@ def create_session(request):
         order = [item["clip_id"] for item in pack["items"]]
         if experiment["order"] == "random":
             random.SystemRandom().shuffle(order)
-        completed = sum(
-            kind == "sessions" and value["experiment_id"] == experiment["id"]
-            and completed_session(value, records)
-            for (kind, _), value in records.items()
-        )
+        dimension_order = list(DIMENSIONS)
+        if experiment.get("input_order") == "random":
+            random.SystemRandom().shuffle(dimension_order)
+        elif "input_order" not in experiment:
+            # Saved protocols retain their original counterbalancing behavior.
+            completed = sum(
+                kind == "sessions" and value["experiment_id"] == experiment["id"]
+                and completed_session(value, records)
+                for (kind, _), value in records.items()
+            )
+            dimension_order = list(QUESTION_ORDERS[completed % len(QUESTION_ORDERS)])
         session = {
             "id": identifier("session"), "created_at": timestamp(),
             "experiment_id": experiment["id"], "participant": participant,
-            "order": order, "dimension_order": list(QUESTION_ORDERS[completed % 6]),
+            "order": order, "dimension_order": dimension_order,
             "position": 0, "playback": {}, "completed_at": None,
         }
         records[("sessions", session["id"])] = session

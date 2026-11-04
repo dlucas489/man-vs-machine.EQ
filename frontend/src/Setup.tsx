@@ -72,6 +72,16 @@ function Protocol({ experiment }: { experiment: Experiment }) {
           </dd>
         </div>
         <div>
+          <dt>VAD input order</dt>
+          <dd>
+            {experiment.input_order === "random"
+              ? "Random per participant"
+              : experiment.input_order === "fixed"
+                ? "Valence → Arousal → Dominance"
+                : "Counterbalanced per participant"}
+          </dd>
+        </div>
+        <div>
           <dt>Listens per clip</dt>
           <dd>{experiment.max_plays}</dd>
         </div>
@@ -194,6 +204,7 @@ export function Setup({
     step: 1,
   });
   const [order, setOrder] = useState<"random" | "fixed">("random");
+  const [inputOrder, setInputOrder] = useState<"random" | "fixed">("fixed");
   const [maxPlays, setMaxPlays] = useState(1);
   const [creatingPack, setCreatingPack] = useState(false);
   const [packMethod, setPackMethod] = useState<"import" | "selection">(
@@ -414,9 +425,12 @@ export function Setup({
     setInstructions(experiment.instructions);
     setScale({ ...experiment.scale });
     setOrder(experiment.order);
+    setInputOrder(experiment.input_order ?? "random");
     setMaxPlays(experiment.max_plays);
     setNotice(
-      "Settings copied. Review them before opening the next experiment.",
+      experiment.input_order
+        ? "Settings copied. Review them before opening the next experiment."
+        : "Settings copied. The new experiment will use random VAD input order instead of legacy counterbalancing. Review before opening.",
     );
     experimentForm.current?.scrollIntoView({
       behavior: "smooth",
@@ -1221,6 +1235,7 @@ export function Setup({
                     instructions,
                     scale,
                     order,
+                    input_order: inputOrder,
                     max_plays: maxPlays,
                   },
                 );
@@ -1277,6 +1292,9 @@ export function Setup({
               <p className="protocol-preview">
                 {scale.minimum}–{scale.maximum} ratings ·{" "}
                 {order === "random" ? "Random clip order" : "Pack order"} ·{" "}
+                {inputOrder === "random"
+                  ? "Random VAD input order"
+                  : "Valence → Arousal → Dominance"} ·{" "}
                 {maxPlays === 1
                   ? "One listen per clip"
                   : `${maxPlays} listens per clip`}
@@ -1295,7 +1313,7 @@ export function Setup({
                   <legend>Rating scale</legend>
                   <ScaleFields value={scale} onChange={setScale} />
                 </fieldset>
-                <div className="fields two">
+                <div className="fields two protocol-orders">
                   <Field label="Clip order">
                     <select
                       value={order}
@@ -1307,6 +1325,22 @@ export function Setup({
                       <option value="fixed">Pack order</option>
                     </select>
                   </Field>
+                  <Field
+                    label="VAD input order"
+                    hint="Assigned once per participant and kept for every clip."
+                  >
+                    <select
+                      value={inputOrder}
+                      onChange={(event) =>
+                        setInputOrder(event.target.value as "random" | "fixed")
+                      }
+                    >
+                      <option value="fixed">Valence → Arousal → Dominance</option>
+                      <option value="random">Random per participant</option>
+                    </select>
+                  </Field>
+                </div>
+                <div className="fields two">
                   <Field label="Listens per clip">
                     <input
                       type="number"

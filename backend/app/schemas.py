@@ -58,6 +58,7 @@ class ExperimentInput(Input):
     instructions: str = "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue."
     scale: Scale = Field(default_factory=Scale)
     order: Literal["random", "fixed"] = "random"
+    input_order: Literal["random", "fixed"] = "fixed"
     max_plays: int = Field(default=1, ge=1, le=10)
 
 
