@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import json
 import shutil
 import tarfile
 import tempfile
@@ -14,7 +15,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import httpx
 import soundfile as sf
 
-from .config import DATA, RUNTIME
+from .config import DATA, ROOT, RUNTIME
 from .schemas import PackImport, normalize
 from .storage import identifier, store, timestamp
 
@@ -50,7 +51,8 @@ def pack_detail(pack_id):
             {
                 **records[("clips", item["clip_id"])],
                 "source_id": item["source_id"],
-                "reference": records[("reference", item["reference_id"])],
+                "reference": records.get(("reference", item.get("reference_id"))),
+                **({"contains_beep": item["contains_beep"]} if "contains_beep" in item else {}),
             }
             for item in pack["items"]
         ],
@@ -82,14 +84,30 @@ def rename_pack(pack_id, name):
 
 
 def import_pack(request: PackImport):
+    if request.bundled_beeps:
+        if not request.non_speech:
+            raise ValueError("Choose Non-Speech Audio to use the bundled beeps")
+        folder = ROOT / "data" / "audio" / "beeps-and-nonbeeps"
+        with (folder / "answer-key.json").open(encoding="utf-8") as source:
+            trials = json.load(source)["trials"]
+        index = io.StringIO()
+        writer = csv.writer(index)
+        writer.writerow(("clip_id", "path", "contains_beep"))
+        writer.writerows((trial["file"], trial["file"], trial["contains_beep"]) for trial in trials)
+        request = request.model_copy(update={
+            "dataset": "Beeps and Nonbeeps",
+            "source_root": str(folder),
+            "archive_url": "",
+            "csv": index.getvalue(),
+        })
     if not request.source_root.strip() and not request.archive_url.strip():
         raise ValueError("Supply an audio folder, base URL, or archive URL")
     rows = list(csv.DictReader(io.StringIO(request.csv.lstrip("\ufeff"))))
-    required = {"clip_id", "path", "valence", "arousal", "dominance"}
-    if not rows or not required.issubset(rows[0]):
-        raise ValueError(
-            "CSV needs clip_id,path,valence,arousal,dominance columns and at least one row"
-        )
+    columns = ["clip_id", "path"]
+    if not request.non_speech:
+        columns.extend(("valence", "arousal", "dominance"))
+    if not rows or not set(columns).issubset(rows[0]):
+        raise ValueError(f"CSV needs {', '.join(columns)} columns and at least one row")
     if len(rows) > 500:
         raise ValueError("Select at most 500 clips per pack")
     if len({row["clip_id"] for row in rows}) != len(rows):
@@ -108,11 +126,21 @@ def import_pack(request: PackImport):
             raise ValueError(
                 "Use nonempty clip IDs and relative audio paths without parent traversal"
             )
-        raw = {
-            dimension: float(row[dimension])
-            for dimension in ("valence", "arousal", "dominance")
-        }
-        prepared.append((row, raw, normalize(raw, scale)))
+        reference = None
+        item = {"source_id": row["clip_id"]}
+        if request.non_speech:
+            label = (row.get("contains_beep") or "").strip().lower()
+            if label:
+                if label not in ("true", "false"):
+                    raise ValueError("contains_beep must be true or false")
+                item["contains_beep"] = label == "true"
+        else:
+            raw = {
+                dimension: float(row[dimension])
+                for dimension in ("valence", "arousal", "dominance")
+            }
+            reference = {"raw": raw, "normalized": normalize(raw, scale), "scale": scale}
+        prepared.append((row, item, reference))
     created = timestamp()
     records = []
     with tempfile.TemporaryDirectory(dir=RUNTIME) as temporary, ExitStack() as stack:
@@ -134,7 +162,7 @@ def import_pack(request: PackImport):
             archive_names = names
             for name in names:
                 members.setdefault(PurePosixPath(name).name, []).append(name)
-        for index, (row, raw, normalized) in enumerate(prepared):
+        for index, (row, item, reference) in enumerate(prepared):
             staged = directory / f"clip-{index}"
             relative = row["path"]
             if archive:
@@ -173,7 +201,9 @@ def import_pack(request: PackImport):
             if info.duration <= 0:
                 raise ValueError(f"Audio is empty: {relative}")
             digest = hashlib.sha256(staged.read_bytes()).hexdigest()
-            clip_id = f"clip-{digest[:24]}"
+            # Identical silence can represent several named trials in an audio check.
+            identity = hashlib.sha256(f"{digest}:{item['source_id']}".encode()).hexdigest()
+            clip_id = f"check-{identity[:24]}" if request.non_speech else f"clip-{digest[:24]}"
             suffix = PurePosixPath(relative).suffix.lower() or ".wav"
             if suffix not in (".wav", ".flac", ".ogg", ".mp3"):
                 raise ValueError("Use WAV, FLAC, OGG, or MP3 audio")
@@ -187,31 +217,23 @@ def import_pack(request: PackImport):
                 "sample_rate": info.samplerate,
                 "channels": info.channels,
             }
-            # Reuse the exact stored asset and metadata when another pack includes it.
-            try:
-                clip = store.get("clips", clip_id)
-            except KeyError:
-                pass
-            reference = {
-                "id": identifier("reference"),
-                "clip_id": clip_id,
-                "raw": raw,
-                "normalized": normalized,
-                "scale": scale,
-                "dataset": request.dataset,
-                "source_id": row["clip_id"],
-                "created_at": created,
-            }
-            records.append((clip, reference, row["clip_id"]))
+            item["clip_id"] = clip_id
+            if reference is not None:
+                reference.update(
+                    id=identifier("reference"),
+                    clip_id=clip_id,
+                    dataset=request.dataset,
+                    source_id=item["source_id"],
+                    created_at=created,
+                )
+                item["reference_id"] = reference["id"]
+            records.append((clip, item, reference))
             if not target.exists():
                 shutil.copyfile(staged, target)
     if len({clip["id"] for clip, _, _ in records}) != len(records):
         raise ValueError(
             "A pack cannot contain duplicate audio, even under different names"
         )
-    for clip, reference, _ in records:
-        store.save("clips", clip)
-        store.save("reference", reference)
     pack = {
         "id": identifier("pack"),
         "name": request.name,
@@ -219,16 +241,18 @@ def import_pack(request: PackImport):
         "notes": request.notes,
         "created_at": created,
         "source": public_source(request.archive_url or request.source_root),
-        "items": [
-            {
-                "clip_id": clip["id"],
-                "reference_id": reference["id"],
-                "source_id": source_id,
-            }
-            for clip, reference, source_id in records
-        ],
+        "items": [item for _, item, _ in records],
+        "non_speech": request.non_speech,
     }
-    return store.save("packs", pack)
+    with store.writing():
+        saved = store.records()
+        for clip, _, reference in records:
+            saved.setdefault(("clips", clip["id"]), clip)
+            if reference is not None:
+                saved[("reference", reference["id"])] = reference
+        saved[("packs", pack["id"])] = pack
+        store.persist(saved)
+    return pack
 
 
 def select_pack(request):
@@ -237,6 +261,9 @@ def select_pack(request):
     available = {item["clip_id"] for item in parent["items"]}
     if not chosen.issubset(available) or len(chosen) != len(request.clip_ids):
         raise ValueError("Choose unique clips from the parent pack")
+    items = [item for item in parent["items"] if item["clip_id"] in chosen]
+    if not request.non_speech and any(not item.get("reference_id") for item in items):
+        raise ValueError("Choose Non-Speech Audio to include clips without VAD references")
     return store.save(
         "packs",
         {
@@ -247,7 +274,8 @@ def select_pack(request):
             "created_at": timestamp(),
             "parent_pack_id": parent["id"],
             "source": parent["source"],
-            "items": [item for item in parent["items"] if item["clip_id"] in chosen],
+            "items": items,
+            "non_speech": request.non_speech,
         },
     )
 

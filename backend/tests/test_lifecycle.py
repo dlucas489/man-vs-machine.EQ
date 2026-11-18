@@ -461,6 +461,35 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.store.list("sessions"), [])
         self.assertEqual(self.store.list("participants"), [])
 
+    def test_import_bundled_beeps_keeps_silent_trials_and_skips_ser(self):
+        client = TestClient(main.app)
+        with patch.object(catalog, "DATA", self.store.data), \
+             patch.object(catalog, "RUNTIME", self.store.runtime), \
+             patch.object(inference, "start_run") as run:
+            response = client.post("/api/packs/import", json={
+                "name": "Beeps and Nonbeeps", "dataset": "Beeps and Nonbeeps",
+                "non_speech": True, "bundled_beeps": True,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            pack = response.json()
+            self.assertEqual(pack["preparation"]["status"], "skipped")
+            self.assertEqual(len(pack["items"]), 10)
+            self.assertEqual(len({item["clip_id"] for item in pack["items"]}), 10)
+            self.assertEqual(sum(item["contains_beep"] for item in pack["items"]), 5)
+            detail = client.get(f"/api/packs/{pack['id']}").json()
+            self.assertTrue(all(clip["reference"] is None for clip in detail["clips"]))
+            silent = [clip for clip in detail["clips"] if not clip["contains_beep"]]
+            self.assertEqual(len({clip["sha256"] for clip in silent}), 1)
+            prepared = client.post(f"/api/packs/{pack['id']}/prepare").json()
+            self.assertEqual(prepared["preparation"]["status"], "skipped")
+            run.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "skip model preparation"):
+            inference.start_run(RunInput(pack_id=pack["id"]))
+        response = client.post("/api/experiments", json={
+            "name": "Study", "pack_id": pack["id"],
+        })
+        self.assertEqual(response.status_code, 400)
+
     def test_prepare_failure_retains_pack_scores_and_retries_same_pack(self):
         records = self.store.records()
         del records[("predictions", "prediction-clip-2-whisper-old")]

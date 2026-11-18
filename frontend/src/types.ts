@@ -4,11 +4,12 @@ export type VAD = Record<Dimension, number>;
 export type Scale = { minimum: number; maximum: number; step: number };
 export type PackItem = {
   clip_id: string;
-  reference_id: string;
+  reference_id?: string;
+  contains_beep?: boolean;
   source_id: string;
 };
 export type Preparation = {
-  status: "ready" | "processing" | "failed" | "unprepared";
+  status: "ready" | "processing" | "failed" | "unprepared" | "skipped";
   completed: number;
   total: number;
   run_id?: string;
@@ -20,6 +21,7 @@ export type Pack = {
   dataset: string;
   notes: string;
   created_at: string;
+  non_speech?: boolean;
   items: PackItem[];
   preparation: Preparation;
 };
@@ -29,9 +31,11 @@ export type Clip = {
   name?: string;
   source_id: string;
   duration: number;
-  reference: ReferenceScore & { annotators?: Record<string, ReferenceScore> };
+  contains_beep?: boolean;
+  reference: (ReferenceScore & { annotators?: Record<string, ReferenceScore> }) | null;
 };
 export type PackDetail = Pack & { clips: Clip[] };
+type StudyClip = Clip & { reference: NonNullable<Clip["reference"]> };
 export type Experiment = {
   id: string;
   name: string;
@@ -123,7 +127,7 @@ export type Analysis = {
   available_raters: { kind: string; rater: string; label: string }[];
   sessions: Record<string, SessionRecord>;
   experiment: Experiment;
-  pack: PackDetail;
+  pack: Pack & { clips: StudyClip[] };
   rows: Row[];
   metrics: Metric[];
 };

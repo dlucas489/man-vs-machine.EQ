@@ -34,6 +34,8 @@ def selected_predictions(pack, records):
 
 
 def preparation(pack, records=None):
+    if pack.get("non_speech"):
+        return {"status": "skipped", "completed": 0, "total": 0}
     records = store.records() if records is None else records
     completed = len(selected_predictions(pack, records))
     total = len(pack["items"]) * len(MODELS)
@@ -66,9 +68,11 @@ def pack_view(pack, records=None):
 def prepare_pack(pack_id):
     from .schemas import RunInput
 
+    pack = store.get("packs", pack_id)
+    if pack.get("non_speech"):
+        return pack_view(pack)
     # Refresh process status, but an already-ready pack needs no model installation.
     runs()
-    pack = store.get("packs", pack_id)
     status = preparation(pack)
     if status["status"] in ("ready", "processing"):
         return pack_view(pack)
@@ -96,7 +100,8 @@ def model_status():
 
 
 def start_run(request, reuse_existing=False):
-    store.get("packs", request.pack_id)
+    if store.get("packs", request.pack_id).get("non_speech"):
+        raise ValueError("Non-speech Audio Packs skip model preparation")
     if not model_status()["installed"]:
         raise ValueError(
             "Model installation is incomplete. Run npm run install, then restart the app."

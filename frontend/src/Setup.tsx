@@ -108,18 +108,21 @@ function ClipList({
   onRename: (id: string, name: string) => Promise<void>;
   disabled: boolean;
 }) {
+  const showBeeps = pack.clips.some((clip) => clip.contains_beep !== undefined);
   return (
     <div className="table-wrap">
       <table>
         <caption className="sr-only">
-          Clips in {pack.name}. Reference scores use the 0–1 scale.
+          Clips in {pack.name}.
+          {!pack.non_speech && " Reference scores use the 0–1 scale."}
         </caption>
         <thead>
           <tr>
             {onSelect && <th scope="col">Include</th>}
             <th scope="col">Audio file</th>
             <th scope="col">Length</th>
-            <th scope="col">Reference V / A / D</th>
+            {showBeeps && <th scope="col">Beep</th>}
+            {!pack.non_speech && <th scope="col">Reference V / A / D</th>}
             <th scope="col">Listen</th>
           </tr>
         </thead>
@@ -148,11 +151,22 @@ function ClipList({
                 />
               </th>
               <td>{clip.duration.toFixed(1)} s</td>
-              <td>
-                {number(clip.reference.normalized.valence)} /{" "}
-                {number(clip.reference.normalized.arousal)} /{" "}
-                {number(clip.reference.normalized.dominance)}
-              </td>
+              {showBeeps && (
+                <td>
+                  {clip.contains_beep === undefined ? "—" : clip.contains_beep ? "Yes" : "No"}
+                </td>
+              )}
+              {!pack.non_speech && (
+                <td>
+                  {clip.reference && (
+                    <>
+                      {number(clip.reference.normalized.valence)} /{" "}
+                      {number(clip.reference.normalized.arousal)} /{" "}
+                      {number(clip.reference.normalized.dominance)}
+                    </>
+                  )}
+                </td>
+              )}
               <td>
                 <audio
                   controls
@@ -208,9 +222,13 @@ export function Setup({
   const [inputOrder, setInputOrder] = useState<"random" | "fixed">("fixed");
   const [maxPlays, setMaxPlays] = useState(1);
   const [creatingPack, setCreatingPack] = useState(false);
-  const [packMethod, setPackMethod] = useState<"import" | "selection">(
+  const [packMethod, setPackMethod] = useState<"import" | "selection" | "bundled">(
     "import",
   );
+  const [nonSpeech, setNonSpeech] = useState(false);
+  const csvTemplate = nonSpeech
+    ? "clip_id,path,contains_beep\ntone,tone.wav,true\nsilence,silence.wav,false\n"
+    : template;
   const [name, setName] = useState(`Audio Pack ${catalog.packs.length + 1}`);
   const [dataset, setDataset] = useState("MSP-Podcast · Test1");
   const [sourceRoot, setSourceRoot] = useState("");
@@ -404,6 +422,7 @@ export function Setup({
     pack?: PackDetail,
   ) {
     setPackMethod(method);
+    setNonSpeech(pack?.non_speech ?? false);
     setName(`Audio Pack ${catalog.packs.length + 1}`);
     setNotes("");
     if (pack) {
@@ -470,7 +489,7 @@ export function Setup({
   }
 
   function downloadTemplate() {
-    const url = URL.createObjectURL(new Blob([template], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([csvTemplate], { type: "text/csv" }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = "audio-pack-template.csv";
@@ -503,10 +522,7 @@ export function Setup({
         <div className="section-heading">
           <div>
             <h2 id="audio-packs-heading">Audio Packs</h2>
-            <p>
-              Choose your clips once. All three models prepare their ratings
-              automatically.
-            </p>
+            <p>Create packs for study clips and audio checks.</p>
           </div>
           <button
             className="secondary"
@@ -586,13 +602,15 @@ export function Setup({
                         </td>
                         <td className="pack-preparation" role="cell">
                           <span className={`status-tag ${status}`}>
-                            {status === "ready"
-                              ? "Ready"
-                              : status === "processing"
-                                ? "Preparing"
-                                : status === "failed"
-                                  ? "Needs attention"
-                                  : "Not prepared"}
+                            {status === "skipped"
+                              ? "SER skipped"
+                              : status === "ready"
+                                ? "Ready"
+                                : status === "processing"
+                                  ? "Preparing"
+                                  : status === "failed"
+                                    ? "Needs attention"
+                                    : "Not prepared"}
                           </span>
                           {status === "processing" && (
                             <>
@@ -747,10 +765,12 @@ export function Setup({
                 event.preventDefault();
                 void perform("pack", async () => {
                   const pack =
-                    packMethod === "import"
+                    packMethod !== "selection"
                       ? await api<Pack>("/packs/import", "POST", {
                           name: name.trim(),
-                          dataset: dataset.trim(),
+                          dataset: packMethod === "bundled" ? "Beeps and Nonbeeps" : dataset.trim(),
+                          non_speech: nonSpeech,
+                          bundled_beeps: packMethod === "bundled",
                           source_root: sourceRoot.trim(),
                           archive_url: archive.trim(),
                           csv,
@@ -761,13 +781,16 @@ export function Setup({
                           name: name.trim(),
                           parent_pack_id: selectionPack?.id,
                           clip_ids: selected,
+                          non_speech: nonSpeech,
                           notes,
                         });
-                  setPackId(pack.id);
+                  if (!pack.non_speech) setPackId(pack.id);
                   setCreatingPack(false);
                   setCsv("");
                   setNotice(
-                    `${pack.name} created. It will be ready to use when preparation finishes.`,
+                    pack.non_speech
+                      ? pack.name + " created. SER preparation skipped."
+                      : pack.name + " created. It will be ready to use when preparation finishes.",
                   );
                 });
               }}
@@ -782,8 +805,39 @@ export function Setup({
                       onChange={(event) => setName(event.target.value)}
                     />
                   </Field>
+                  <button
+                    className="secondary non-speech-toggle"
+                    type="button"
+                    aria-pressed={nonSpeech}
+                    aria-describedby="non-speech-hint"
+                    onClick={() => {
+                      if (nonSpeech && packMethod === "bundled") setPackMethod("import");
+                      setNonSpeech(!nonSpeech);
+                    }}
+                  >
+                    Non-Speech Audio
+                  </button>
+                  <p id="non-speech-hint" className="muted">
+                    Use for tones, silence, or mixed listening checks. Skips VAD references and SER preparation.
+                  </p>
                   <fieldset className="method-switch">
                     <legend>Choose your audio</legend>
+                    {nonSpeech && (
+                      <label className="check">
+                        <input
+                          type="radio"
+                          name="pack-method"
+                          checked={packMethod === "bundled"}
+                          onChange={() => {
+                            setPackMethod("bundled");
+                            if (name === "Audio Pack " + (catalog.packs.length + 1)) {
+                              setName("Beeps and Nonbeeps");
+                            }
+                          }}
+                        />
+                        Use included Beeps and Nonbeeps
+                      </label>
+                    )}
                     <label className="check">
                       <input
                         type="radio"
@@ -817,7 +871,7 @@ export function Setup({
                     </Field>
                     <Field
                       label="Audio folder or download location"
-                      hint="Use a local folder or approved base URL for the paths in your reference CSV."
+                      hint="Use a local folder or approved base URL for the paths in your CSV."
                     >
                       <input
                         value={sourceRoot}
@@ -836,8 +890,12 @@ export function Setup({
                       </Field>
                     </details>
                     <Field
-                      label="Reference CSV"
-                      hint="One row per clip, with clip_id, path, valence, arousal, and dominance columns."
+                      label={nonSpeech ? "Clip CSV" : "Reference CSV"}
+                      hint={
+                        nonSpeech
+                          ? "Use clip_id and path columns. Optionally add contains_beep (true or false)."
+                          : "One row per clip, with clip_id, path, valence, arousal, and dominance columns."
+                      }
                     >
                       <input
                         type="file"
@@ -859,12 +917,12 @@ export function Setup({
                           rows={6}
                           value={csv}
                           onChange={(event) => setCsv(event.target.value)}
-                          placeholder={template}
+                          placeholder={csvTemplate}
                           spellCheck={false}
                         />
                       </Field>
                     </details>
-                    {csv && <p className="muted">Reference CSV loaded.</p>}
+                    {csv && <p className="muted">CSV loaded.</p>}
                     <button
                       className="link-button"
                       type="button"
@@ -872,18 +930,20 @@ export function Setup({
                     >
                       Download CSV template
                     </button>
-                    <details className="secondary-details">
-                      <summary>
-                        Reference annotation scale · {referenceScale.minimum}–
-                        {referenceScale.maximum}
-                      </summary>
-                      <ScaleFields
-                        value={referenceScale}
-                        onChange={setReferenceScale}
-                      />
-                    </details>
+                    {!nonSpeech && (
+                      <details className="secondary-details">
+                        <summary>
+                          Reference annotation scale · {referenceScale.minimum}–
+                          {referenceScale.maximum}
+                        </summary>
+                        <ScaleFields
+                          value={referenceScale}
+                          onChange={setReferenceScale}
+                        />
+                      </details>
+                    )}
                   </div>
-                ) : (
+                ) : packMethod === "selection" ? (
                   <>
                     <div className="narrow">
                       <Field label="Source Audio Pack">
@@ -977,7 +1037,7 @@ export function Setup({
                       </>
                     )}
                   </>
-                )}
+                ) : null}
                 <div className="narrow">
                   <details className="secondary-details">
                     <summary>Add pack notes</summary>
@@ -995,9 +1055,8 @@ export function Setup({
                   <button
                     disabled={
                       !name.trim() ||
-                      (packMethod === "import"
-                        ? !csv.trim() || (!sourceRoot.trim() && !archive.trim())
-                        : !selectionPack || !selected.length)
+                      (packMethod === "import" && (!csv.trim() || (!sourceRoot.trim() && !archive.trim()))) ||
+                      (packMethod === "selection" && !selected.length)
                     }
                   >
                     {busy === "pack" ? "Creating pack…" : "Create Audio Pack"}
