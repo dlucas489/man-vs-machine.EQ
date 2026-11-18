@@ -225,11 +225,11 @@ export function Setup({
   const [inputOrder, setInputOrder] = useState<"random" | "fixed">("fixed");
   const [maxPlays, setMaxPlays] = useState(1);
   const [creatingPack, setCreatingPack] = useState(false);
-  const [packMethod, setPackMethod] = useState<"import" | "selection" | "bundled">(
+  const [packMethod, setPackMethod] = useState<"import" | "selection">(
     "import",
   );
-  const [nonSpeech, setNonSpeech] = useState(false);
-  const csvTemplate = nonSpeech
+  const [bypassPreparation, setBypassPreparation] = useState(false);
+  const csvTemplate = bypassPreparation
     ? "clip_id,path,contains_beep\ntone,tone.wav,true\nsilence,silence.wav,false\n"
     : template;
   const [name, setName] = useState(`Audio Pack ${catalog.packs.length + 1}`);
@@ -435,7 +435,7 @@ export function Setup({
     pack?: PackDetail,
   ) {
     setPackMethod(method);
-    setNonSpeech(pack?.non_speech ?? false);
+    setBypassPreparation(false);
     setName(`Audio Pack ${catalog.packs.length + 1}`);
     setNotes("");
     setSelectionPack(pack ?? null);
@@ -778,12 +778,11 @@ export function Setup({
                 event.preventDefault();
                 void perform("pack", async () => {
                   const pack =
-                    packMethod !== "selection"
+                    packMethod === "import"
                       ? await api<Pack>("/packs/import", "POST", {
                           name: name.trim(),
-                          dataset: packMethod === "bundled" ? "Beeps and Nonbeeps" : dataset.trim(),
-                          non_speech: nonSpeech,
-                          bundled_beeps: packMethod === "bundled",
+                          dataset: dataset.trim(),
+                          non_speech: bypassPreparation,
                           source_root: sourceRoot.trim(),
                           archive_url: archive.trim(),
                           csv,
@@ -793,7 +792,7 @@ export function Setup({
                       : await api<Pack>("/packs/selection", "POST", {
                           name: name.trim(),
                           sources,
-                          non_speech: nonSpeech,
+                          non_speech: bypassPreparation,
                           notes,
                         });
                   if (!pack.non_speech) setPackId(pack.id);
@@ -817,39 +816,8 @@ export function Setup({
                       onChange={(event) => setName(event.target.value)}
                     />
                   </Field>
-                  <button
-                    className="secondary non-speech-toggle"
-                    type="button"
-                    aria-pressed={nonSpeech}
-                    aria-describedby="non-speech-hint"
-                    onClick={() => {
-                      if (nonSpeech && packMethod === "bundled") setPackMethod("import");
-                      setNonSpeech(!nonSpeech);
-                    }}
-                  >
-                    Non-Speech Audio
-                  </button>
-                  <p id="non-speech-hint" className="muted">
-                    Use for tones, silence, or mixed listening checks. Skips VAD references and SER preparation.
-                  </p>
                   <fieldset className="method-switch">
                     <legend>Choose your audio</legend>
-                    {nonSpeech && (
-                      <label className="check">
-                        <input
-                          type="radio"
-                          name="pack-method"
-                          checked={packMethod === "bundled"}
-                          onChange={() => {
-                            setPackMethod("bundled");
-                            if (name === "Audio Pack " + (catalog.packs.length + 1)) {
-                              setName("Beeps and Nonbeeps");
-                            }
-                          }}
-                        />
-                        Use included Beeps and Nonbeeps
-                      </label>
-                    )}
                     <label className="check">
                       <input
                         type="radio"
@@ -902,9 +870,9 @@ export function Setup({
                       </Field>
                     </details>
                     <Field
-                      label={nonSpeech ? "Clip CSV" : "Reference CSV"}
+                      label={bypassPreparation ? "Clip CSV" : "Reference CSV"}
                       hint={
-                        nonSpeech
+                        bypassPreparation
                           ? "Use clip_id and path columns. Optionally add contains_beep (true or false)."
                           : "One row per clip, with clip_id, path, valence, arousal, and dominance columns."
                       }
@@ -942,7 +910,7 @@ export function Setup({
                     >
                       Download CSV template
                     </button>
-                    {!nonSpeech && (
+                    {!bypassPreparation && (
                       <details className="secondary-details">
                         <summary>
                           Reference annotation scale · {referenceScale.minimum}–
@@ -955,7 +923,7 @@ export function Setup({
                       </details>
                     )}
                   </div>
-                ) : packMethod === "selection" ? (
+                ) : (
                   <>
                     <div className="narrow">
                       <Field
@@ -1065,7 +1033,7 @@ export function Setup({
                       </>
                     )}
                   </>
-                ) : null}
+                )}
                 <div className="narrow">
                   <details className="secondary-details">
                     <summary>Add pack notes</summary>
@@ -1078,6 +1046,18 @@ export function Setup({
                       />
                     </Field>
                   </details>
+                  <button
+                    className="secondary bypass-preparation-toggle"
+                    type="button"
+                    aria-pressed={bypassPreparation}
+                    aria-describedby="bypass-preparation-hint"
+                    onClick={() => setBypassPreparation((current) => !current)}
+                  >
+                    Bypass Preparation
+                  </button>
+                  <p id="bypass-preparation-hint" className="muted">
+                    Makes ground-truth VAD scores optional and skips all SER model processing for this pack.
+                  </p>
                 </div>
                 <div className="actions">
                   <button

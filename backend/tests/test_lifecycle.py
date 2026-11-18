@@ -1,6 +1,7 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -461,15 +462,23 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.store.list("sessions"), [])
         self.assertEqual(self.store.list("participants"), [])
 
-    def test_import_bundled_beeps_keeps_silent_trials_and_skips_ser(self):
+    def import_audio_check(self, client):
+        folder = Path(__file__).resolve().parents[2] / "data/audio/beeps-and-nonbeeps"
+        trials = json.loads((folder / "answer-key.json").read_text())["trials"]
+        csv = "clip_id,path,contains_beep\n" + "".join(
+            f"{trial['file']},{trial['file']},{trial['contains_beep']}\n" for trial in trials
+        )
+        return client.post("/api/packs/import", json={
+            "name": "Audio check", "dataset": "Test audio",
+            "source_root": str(folder), "csv": csv, "non_speech": True,
+        })
+
+    def test_import_audio_check_keeps_silent_trials_and_skips_ser(self):
         client = TestClient(main.app)
         with patch.object(catalog, "DATA", self.store.data), \
              patch.object(catalog, "RUNTIME", self.store.runtime), \
              patch.object(inference, "start_run") as run:
-            response = client.post("/api/packs/import", json={
-                "name": "Beeps and Nonbeeps", "dataset": "Beeps and Nonbeeps",
-                "non_speech": True, "bundled_beeps": True,
-            })
+            response = self.import_audio_check(client)
             self.assertEqual(response.status_code, 200, response.text)
             pack = response.json()
             self.assertEqual(pack["preparation"]["status"], "skipped")
@@ -483,7 +492,7 @@ class StudyTests(unittest.TestCase):
             prepared = client.post(f"/api/packs/{pack['id']}/prepare").json()
             self.assertEqual(prepared["preparation"]["status"], "skipped")
             run.assert_not_called()
-        with self.assertRaisesRegex(ValueError, "skip model preparation"):
+        with self.assertRaisesRegex(ValueError, "Model preparation is bypassed"):
             inference.start_run(RunInput(pack_id=pack["id"]))
         response = client.post("/api/experiments", json={
             "name": "Study", "pack_id": pack["id"],
@@ -495,10 +504,7 @@ class StudyTests(unittest.TestCase):
         with patch.object(catalog, "DATA", self.store.data), \
              patch.object(catalog, "RUNTIME", self.store.runtime), \
              patch.object(inference, "start_run") as run:
-            beep_pack = client.post("/api/packs/import", json={
-                "name": "Beeps and Nonbeeps", "dataset": "Beeps and Nonbeeps",
-                "non_speech": True, "bundled_beeps": True,
-            }).json()
+            beep_pack = self.import_audio_check(client).json()
             trials = [
                 next(item for item in beep_pack["items"] if item["contains_beep"]),
                 next(item for item in beep_pack["items"] if not item["contains_beep"]),
