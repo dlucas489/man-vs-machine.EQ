@@ -1,0 +1,60 @@
+{
+  "name": "Beeps and Nonbeeps",
+  "sample_rate_hz": 48000,
+  "clip_duration_seconds": 2,
+  "beep_frequency_hz": 1000,
+  "beep_duration_seconds": 1,
+  "beep_peak_dbfs": -18,
+  "trials": [
+    {
+      "file": "trial_01.wav",
+      "contains_beep": false,
+      "beep_start_ms": null
+    },
+    {
+      "file": "trial_02.wav",
+      "contains_beep": true,
+      "beep_start_ms": 310
+    },
+    {
+      "file": "trial_03.wav",
+      "contains_beep": false,
+      "beep_start_ms": null
+    },
+    {
+      "file": "trial_04.wav",
+      "contains_beep": true,
+      "beep_start_ms": 570
+    },
+    {
+      "file": "trial_05.wav",
+      "contains_beep": true,
+      "beep_start_ms": 430
+    },
+    {
+      "file": "trial_06.wav",
+      "contains_beep": false,
+      "beep_start_ms": null
+    },
+    {
+      "file": "trial_07.wav",
+      "contains_beep": true,
+      "beep_start_ms": 690
+    },
+    {
+      "file": "trial_08.wav",
+      "contains_beep": false,
+      "beep_start_ms": null
+    },
+    {
+      "file": "trial_09.wav",
+      "contains_beep": false,
+      "beep_start_ms": null
+    },
+    {
+      "file": "trial_10.wav",
+      "contains_beep": true,
+      "beep_start_ms": 250
+    }
+  ]
+}
