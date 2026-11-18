@@ -65,6 +65,8 @@ class ExperimentInput(Input):
 class SessionInput(Input):
     experiment_id: str
     participant: str = Field(min_length=1, max_length=80)
+    age: int | None = Field(default=None, strict=True, ge=0)
+    sex: Literal["Male", "Female"] | None = None
 
 
 class TrialInput(Input):

@@ -8,6 +8,7 @@ from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
@@ -215,6 +216,50 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(sum(row["kind"] == "participant" for row in rows), 2)
         with self.assertRaisesRegex(ValueError, "cannot be discarded"):
             studies.discard_session(replacement["id"])
+
+    def test_optional_demographics_travel_with_shared_session_records(self):
+        with TestClient(main.app) as client:
+            experiment = self.open()
+            payload = {"experiment_id": experiment["id"], "participant": "Participant"}
+            for invalid in ({"age": -1}, {"age": 20.5}, {"sex": "Unknown"}):
+                response = client.post("/api/sessions", json={**payload, **invalid})
+                self.assertEqual(response.status_code, 422)
+
+            answers = ({}, {"age": 21}, {"sex": "Female"}, {"age": 22, "sex": "Male"})
+            expected_demographics = {}
+            for demographics in answers:
+                response = client.post("/api/sessions", json={**payload, **demographics})
+                self.assertEqual(response.status_code, 200)
+                session = response.json()
+                self.assertNotIn("age", session)
+                self.assertNotIn("sex", session)
+                self.complete(session)
+                expected_demographics[session["id"]] = demographics
+
+            response = client.post("/api/sessions", json={**payload, "age": 20, "sex": "Male"})
+            self.assertEqual(response.status_code, 200)
+            studies.discard_session(response.json()["id"])
+
+            snapshot = self.store.runtime / "snapshot.zip"
+            self.store.snapshot(snapshot)
+            restored = Store(self.store.runtime / "restored", self.store.runtime / "qa")
+            with ZipFile(snapshot) as archive:
+                archive.extractall(restored.data)
+            restored.rebuild()
+            with patch.object(analysis, "store", restored):
+                result = client.get(f"/api/analysis/{experiment['id']}")
+            self.assertEqual(result.status_code, 200)
+            sessions = result.json()["sessions"]
+            self.assertEqual(sessions.keys(), expected_demographics.keys())
+            for session_id, demographics in expected_demographics.items():
+                self.assertEqual(
+                    {key: value for key, value in sessions[session_id].items()
+                     if key in {"age", "sex"}},
+                    demographics,
+                )
+
+            studies.delete_experiment(experiment["id"])
+            self.assertEqual(self.store.list("sessions"), [])
 
     def test_six_question_orders_cycle_after_completed_participants(self):
         experiment = self.open()

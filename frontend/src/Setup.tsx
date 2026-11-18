@@ -14,6 +14,7 @@ const template =
   "clip_id,path,valence,arousal,dominance\nclip-001,Audios/example.wav,4,4,4\n";
 const defaultInstructions =
   "Listen to each complete clip. Then rate the emotion expressed by the speaker on all three scales.";
+const emptyParticipant = { name: "", age: "", sex: "" };
 
 function DeleteConfirmation({
   kind,
@@ -187,7 +188,7 @@ export function Setup({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pollError, setPollError] = useState("");
-  const [participant, setParticipant] = useState("");
+  const [participant, setParticipant] = useState(emptyParticipant);
   const [closing, setClosing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{
     kind: "experiment" | "pack";
@@ -261,9 +262,10 @@ export function Setup({
   const participantNames = [
     ...new Set(sessions.map((session) => session.participant)),
   ];
+  const participantName = participant.name.trim();
   const hasRun = participantNames.some(
     (name) =>
-      name.toLocaleLowerCase() === participant.trim().toLocaleLowerCase(),
+      name.toLocaleLowerCase() === participantName.toLocaleLowerCase(),
   );
   const preparing = catalog.packs.some(
     (pack) => pack.preparation?.status === "processing",
@@ -390,7 +392,7 @@ export function Setup({
       );
       setClosing(false);
       setDeleteTarget(null);
-      setParticipant("");
+      setParticipant(emptyParticipant);
       setNotice(
         `${experiment.name} is open again. Previous runs are preserved, and you can collect new participant responses.`,
       );
@@ -446,7 +448,7 @@ export function Setup({
       await api(`/experiments/${experiment.id}`, "DELETE");
       setDeleteTarget(null);
       setClosing(false);
-      if (openExperiment?.id === experiment.id) setParticipant("");
+      if (openExperiment?.id === experiment.id) setParticipant(emptyParticipant);
       setNotice(`${experiment.name} and its participant responses were deleted.`);
     });
   }
@@ -1064,7 +1066,7 @@ export function Setup({
                 onClick={() =>
                   void perform("discard", async () => {
                     await api(`/sessions/${unfinished.id}/discard`, "POST");
-                    setParticipant("");
+                    setParticipant(emptyParticipant);
                     setNotice(
                       "The unfinished attempt was discarded. You can start a new participant.",
                     );
@@ -1076,48 +1078,80 @@ export function Setup({
             </div>
           )}
           <form
-            className="launch-form inline-form"
+            className="launch-form"
             onSubmit={(event) => {
               event.preventDefault();
-              if (unfinished) return;
+              if (busy || unfinished || !participantName) return;
               void perform(
                 "session",
                 async () => {
                   const session = await api<SessionView>("/sessions", "POST", {
                     experiment_id: openExperiment.id,
-                    participant: participant.trim(),
+                    participant: participantName,
+                    age: participant.age === "" ? null : Number(participant.age),
+                    sex: participant.sex || null,
                   });
+                  setParticipant(emptyParticipant);
                   onStart(session);
                 },
                 false,
               );
             }}
           >
-            <Field
-              label="Participant name"
-              hint={
-                hasRun
-                  ? "This name already has a run. Check that you have entered the next participant’s name."
-                  : "Enter the name to associate with this run."
-              }
-            >
-              <input
-                required
-                maxLength={80}
-                autoComplete="off"
-                disabled={!!unfinished}
-                value={participant}
-                onChange={(event) => setParticipant(event.target.value)}
-                placeholder="Participant name"
-              />
-            </Field>
-            <button disabled={!!busy || !!unfinished || !participant.trim()}>
-              {busy === "session"
-                ? "Starting…"
-                : completeCount > 0
-                  ? "Run again"
-                  : "Start collecting"}
-            </button>
+            <div className="inline-form">
+              <Field label="Participant name">
+                <input
+                  required
+                  maxLength={80}
+                  autoComplete="off"
+                  aria-describedby={hasRun ? "participant-name-note" : undefined}
+                  disabled={!!busy || !!unfinished}
+                  value={participant.name}
+                  onChange={(event) =>
+                    setParticipant({ ...participant, name: event.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Age (years, optional)">
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  inputMode="numeric"
+                  disabled={!!busy || !!unfinished}
+                  value={participant.age}
+                  onChange={(event) =>
+                    setParticipant({ ...participant, age: event.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Sex (optional)">
+                <select
+                  disabled={!!busy || !!unfinished}
+                  value={participant.sex}
+                  onChange={(event) =>
+                    setParticipant({ ...participant, sex: event.target.value })
+                  }
+                >
+                  <option value="">Select</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                </select>
+              </Field>
+              <button disabled={!!busy || !!unfinished || !participantName}>
+                {busy === "session"
+                  ? "Starting…"
+                  : completeCount > 0
+                    ? "Run again"
+                    : "Start collecting"}
+              </button>
+            </div>
+            {hasRun && (
+              <small className="launch-name-note" id="participant-name-note">
+                This name already has a run. Check that you have entered the next
+                participant’s name.
+              </small>
+            )}
           </form>
           <div className="form-actions">
             {!closing ? (
@@ -1152,7 +1186,7 @@ export function Setup({
                           "POST",
                         );
                         setClosing(false);
-                        setParticipant("");
+                        setParticipant(emptyParticipant);
                         setExperimentName(
                           `Experiment ${catalog.experiments.length + 1}`,
                         );
@@ -1239,7 +1273,7 @@ export function Setup({
                     max_plays: maxPlays,
                   },
                 );
-                setParticipant("");
+                setParticipant(emptyParticipant);
                 setNotice(
                   `${experiment.name} is open. Enter a participant name to begin.`,
                 );

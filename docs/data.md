@@ -83,6 +83,12 @@ These CSVs also contain operational metadata rows for packs, experiments (includ
 
 Metadata columns use paths such as `configuration/revision [str]` and `scale/minimum [int]`. The bracketed types preserve strings, numbers, booleans, nulls, and lists exactly when reopening a CSV. List indices appear in paths; container columns preserve empty lists/dictionaries. VAD columns remain ordinary numeric cells. An empty string is encoded as `\0`, and an initial backslash is escaped with another backslash. Irrelevant metadata columns may be empty; missing score cells use explicit tokens.
 
+### Participant demographics
+
+Researchers can enter age in whole years and sex (Male or Female) when starting a participant in Setup. Both fields are optional. The Data tab lists demographics for completed sessions under **Participants**, using the same participant IDs as the score comparisons.
+
+Age and sex are saved once on the session row in the Git-tracked detailed CSVs and are included in snapshots. When teammates pull the updated study records from GitHub, they can open the experiment in the Data tab to see the saved values. Missing values, including those in older sessions, display as “Not recorded.”
+
 ### Status values
 
 | Value | Meaning |

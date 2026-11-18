@@ -178,6 +178,7 @@ def create_session(request):
         session = {
             "id": identifier("session"), "created_at": timestamp(),
             "experiment_id": experiment["id"], "participant": participant,
+            **request.model_dump(include={"age", "sex"}, exclude_none=True),
             "order": order, "dimension_order": dimension_order,
             "position": 0, "playback": {}, "completed_at": None,
         }

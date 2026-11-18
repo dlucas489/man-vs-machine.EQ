@@ -47,6 +47,8 @@ export type Experiment = {
 export type SessionRecord = {
   id: string;
   participant: string;
+  age?: number | null;
+  sex?: "Male" | "Female" | null;
   csv_rater_id?: string;
   experiment_id: string;
   position: number;
