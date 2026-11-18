@@ -32,4 +32,10 @@ The ten bundled demo recordings are from: https://www.openslr.org/12/ and https:
 
 Licensed under Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/.
 
-The  VAD reference ratings were added solely for the demo and have no basis. 
+The  VAD reference ratings were added solely for the demo and have no basis.
+
+## EmoTale English audio and annotations
+
+The bundled Audio Pack contains 148 original English WAVs that meet the app's 3–15 second Whisper input requirement. The individual ratings from annotators a1–a3 are in [emotale-english-annotations.csv](data/ratings/emotale-english-annotations.csv). Setup uses the per-dimension means as the reference scores. [EmoTale source revision](https://github.com/snehadas/EmoTale/tree/41e7d00f0949d4e7c8d1ae5101a344037ae056de)
+
+Hjuler, M. J., Skat-Rørdam, H. V., Clemmensen, L. H., & Das, S. *EmoTale: An Enacted Speech-emotion Dataset in Danish*. ASRU 2025. The paper specifies that the dataset is copyrighted and has no dataset license. [Paper](https://doi.org/10.1109/ASRU65441.2025.11434666) · [Distribution terms](https://arxiv.org/html/2508.14548v1#A1.SS5)
