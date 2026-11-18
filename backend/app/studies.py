@@ -75,6 +75,8 @@ def create_experiment(request):
                for (kind, _), value in records.items()):
             raise ValueError("Close the open experiment before opening another")
         pack = records[("packs", request.pack_id)]
+        if pack.get("non_speech"):
+            raise ValueError("Choose a prepared speech Audio Pack for the experiment")
         items = experiment_items(pack, records)
         if not items or any(len(item["prediction_ids"]) != 3 for item in items):
             raise ValueError("The Audio Pack needs all three model scores for every clip")

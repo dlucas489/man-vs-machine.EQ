@@ -47,7 +47,9 @@ class PackImport(Input):
     dataset: str = Field(min_length=1, max_length=200)
     source_root: str = ""
     archive_url: str = ""
-    csv: str = Field(min_length=1)
+    csv: str = ""
+    non_speech: bool = False
+    bundled_beeps: bool = False
     reference_scale: Scale = Field(default_factory=Scale)
     notes: str = ""
 
@@ -85,11 +87,27 @@ class RunInput(Input):
     device: Literal["cpu", "cuda", "mps"] = "cpu"
 
 
+class PackSource(Input):
+    pack_id: str
+    clip_ids: list[str] = Field(min_length=1)
+
+
 class PackSelection(Input):
     name: str = Field(min_length=1, max_length=100)
-    parent_pack_id: str
-    clip_ids: list[str] = Field(min_length=1)
+    parent_pack_id: str | None = None
+    clip_ids: list[str] = Field(default_factory=list)
+    sources: list[PackSource] = Field(default_factory=list)
+    non_speech: bool = False
     notes: str = ""
+
+    @model_validator(mode="after")
+    def validate_sources(self):
+        if self.sources:
+            if self.parent_pack_id is not None or self.clip_ids:
+                raise ValueError("Provide sources or a single parent pack")
+        elif not self.parent_pack_id or not self.clip_ids:
+            raise ValueError("Select clips from at least one Audio Pack")
+        return self
 
 
 class NameInput(Input):

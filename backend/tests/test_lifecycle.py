@@ -461,6 +461,71 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.store.list("sessions"), [])
         self.assertEqual(self.store.list("participants"), [])
 
+    def test_import_bundled_beeps_keeps_silent_trials_and_skips_ser(self):
+        client = TestClient(main.app)
+        with patch.object(catalog, "DATA", self.store.data), \
+             patch.object(catalog, "RUNTIME", self.store.runtime), \
+             patch.object(inference, "start_run") as run:
+            response = client.post("/api/packs/import", json={
+                "name": "Beeps and Nonbeeps", "dataset": "Beeps and Nonbeeps",
+                "non_speech": True, "bundled_beeps": True,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            pack = response.json()
+            self.assertEqual(pack["preparation"]["status"], "skipped")
+            self.assertEqual(len(pack["items"]), 10)
+            self.assertEqual(len({item["clip_id"] for item in pack["items"]}), 10)
+            self.assertEqual(sum(item["contains_beep"] for item in pack["items"]), 5)
+            detail = client.get(f"/api/packs/{pack['id']}").json()
+            self.assertTrue(all(clip["reference"] is None for clip in detail["clips"]))
+            silent = [clip for clip in detail["clips"] if not clip["contains_beep"]]
+            self.assertEqual(len({clip["sha256"] for clip in silent}), 1)
+            prepared = client.post(f"/api/packs/{pack['id']}/prepare").json()
+            self.assertEqual(prepared["preparation"]["status"], "skipped")
+            run.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "skip model preparation"):
+            inference.start_run(RunInput(pack_id=pack["id"]))
+        response = client.post("/api/experiments", json={
+            "name": "Study", "pack_id": pack["id"],
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_select_clips_from_multiple_source_packs(self):
+        client = TestClient(main.app)
+        with patch.object(catalog, "DATA", self.store.data), \
+             patch.object(catalog, "RUNTIME", self.store.runtime), \
+             patch.object(inference, "start_run") as run:
+            beep_pack = client.post("/api/packs/import", json={
+                "name": "Beeps and Nonbeeps", "dataset": "Beeps and Nonbeeps",
+                "non_speech": True, "bundled_beeps": True,
+            }).json()
+            trials = [
+                next(item for item in beep_pack["items"] if item["contains_beep"]),
+                next(item for item in beep_pack["items"] if not item["contains_beep"]),
+            ]
+            sources = [
+                {"pack_id": beep_pack["id"], "clip_ids": [item["clip_id"] for item in trials]},
+                {"pack_id": "pack-1", "clip_ids": ["clip-2"]},
+            ]
+            request = {"name": "Mixed audio check", "sources": sources}
+            self.assertEqual(client.post("/api/packs/selection", json=request).status_code, 400)
+            request["non_speech"] = True
+            response = client.post("/api/packs/selection", json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            pack = response.json()
+            self.assertEqual(pack["parent_pack_ids"], [beep_pack["id"], "pack-1"])
+            self.assertEqual(pack["preparation"]["status"], "skipped")
+            by_clip = {item["clip_id"]: item for item in pack["items"]}
+            for trial in trials:
+                self.assertEqual(by_clip[trial["clip_id"]], trial)
+            self.assertEqual(by_clip["clip-2"]["reference_id"], "ref-2")
+            run.assert_not_called()
+
+            sources[1]["clip_ids"] = [trials[0]["clip_id"]]
+            self.assertEqual(client.post("/api/packs/selection", json=request).status_code, 400)
+            sources[1]["clip_ids"] = ["clip-missing"]
+            self.assertEqual(client.post("/api/packs/selection", json=request).status_code, 400)
+
     def test_prepare_failure_retains_pack_scores_and_retries_same_pack(self):
         records = self.store.records()
         del records[("predictions", "prediction-clip-2-whisper-old")]
