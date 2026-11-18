@@ -73,11 +73,22 @@ export type SessionRecord = {
   completed_at: string | null;
 };
 export type OnboardingView = {
-  stage: "welcome" | "sound_check" | "sound_exhausted" | "speech_check";
+  stage:
+    | "welcome"
+    | "sound_check"
+    | "sound_exhausted"
+    | "speech_check"
+    | "speech_trials"
+    | "speech_exhausted"
+    | "valence_1d";
   version: number;
   correct: number;
   preview_url?: string;
-  trial?: { audio_url: string; playback: "ready" | "playing" | "ended" };
+  trial?: {
+    audio_url: string;
+    playback: "ready" | "playing" | "ended";
+    window_seconds?: number;
+  };
   last_correct?: boolean;
 };
 export type SessionView = {

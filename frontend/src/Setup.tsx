@@ -1298,7 +1298,7 @@ export function Setup({
             <div>
               <h2 id="new-experiment-heading">Open an experiment</h2>
               <p>
-                Assign a pack to each stage. This version of the enriched participant flow runs through Sound Check.
+                Assign a pack to each stage. This version of the enriched participant flow runs through Speech Check.
               </p>
             </div>
           </div>

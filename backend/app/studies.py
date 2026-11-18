@@ -230,7 +230,7 @@ def create_session(request):
             "position": 0, "playback": {}, "completed_at": None,
         }
         if experiment.get("onboarding_packs"):
-            session["onboarding"] = onboarding.welcome(experiment["onboarding_items"]["sound_check"])
+            session["onboarding"] = onboarding.welcome(experiment["onboarding_items"])
         records[("sessions", session["id"])] = session
         store.persist(records)
         return session_view(session["id"], records)
@@ -279,7 +279,7 @@ def onboarding_audio(session_id, trial_id):
     session = records[("sessions", session_id)]
     state = session.get("onboarding", {})
     trial = state.get("trial", {})
-    if state.get("stage") != "sound_check" or trial.get("id") != trial_id:
+    if state.get("stage") not in ("sound_check", "speech_trials") or trial.get("id") != trial_id:
         raise KeyError("This listening trial is no longer current")
     return store.data / records[("clips", trial["clip_id"])]["file"]
 

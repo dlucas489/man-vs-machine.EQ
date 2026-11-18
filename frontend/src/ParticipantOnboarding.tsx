@@ -3,6 +3,17 @@ import { api, message } from "./api";
 import type { OnboardingView, SessionView } from "./types";
 
 type Action = "begin" | "play" | "ended" | "answer" | "restart";
+const checkTitles: Record<OnboardingView["stage"], string> = {
+  welcome: "Welcome",
+  sound_check: "Sound Check",
+  sound_exhausted: "Sound Check",
+  speech_check: "Sound Check complete",
+  speech_trials: "Speech Check",
+  speech_exhausted: "Speech Check",
+  valence_1d: "Speech Check complete",
+};
+const audioLabels = { tone: "Tone", silence: "Silence", speech: "Speech" };
+type AudioType = keyof typeof audioLabels;
 
 export function ParticipantOnboarding({
   sessionId,
@@ -20,16 +31,20 @@ export function ParticipantOnboarding({
   const { stage, trial } = onboarding;
   const [busy, setBusy] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
-  const [answer, setAnswer] = useState<boolean | null>(null);
+  const [answer, setAnswer] = useState<AudioType | null>(null);
   const [ending, setEnding] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const pending = useRef(false);
   const playingTrial = useRef(false);
+  const playbackStarted = useRef<number | null>(null);
+  const responseTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const player = audio.current;
     return () => {
+      window.clearTimeout(responseTimer.current);
+      playbackStarted.current = null;
       playingTrial.current = false;
       player?.pause();
     };
@@ -42,7 +57,7 @@ export function ParticipantOnboarding({
     heading.current?.focus();
   }, [stage, trial?.audio_url]);
 
-  async function act(action: Action, containsBeep?: boolean) {
+  async function act(action: Action, choice?: AudioType) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -51,7 +66,9 @@ export function ParticipantOnboarding({
       const next = await api<SessionView>(`/sessions/${sessionId}/onboarding`, "POST", {
         version: onboarding.version,
         action,
-        contains_beep: containsBeep,
+        ...(choice && (stage === "speech_trials"
+          ? { audio_type: choice }
+          : { contains_beep: choice === "tone" })),
       });
       onUpdate(next);
       if (action === "play" && audio.current) {
@@ -59,7 +76,7 @@ export function ParticipantOnboarding({
         await audio.current.play();
       }
     } catch (problem) {
-      await onInterrupt(`The sound check was interrupted. ${message(problem)}`);
+      await onInterrupt(`The listening check was interrupted. ${message(problem)}`);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -81,6 +98,19 @@ export function ParticipantOnboarding({
     }
   }
 
+  function trialEnded() {
+    playingTrial.current = false;
+    // Each speech trial opens its response at the same point in the listening window.
+    if (trial?.window_seconds && playbackStarted.current !== null) {
+      const remaining = playbackStarted.current + trial.window_seconds * 1000 - performance.now();
+      if (remaining > 0) {
+        responseTimer.current = window.setTimeout(() => void act("ended"), Math.ceil(remaining));
+        return;
+      }
+    }
+    void act("ended");
+  }
+
   async function finish() {
     if (pending.current) return;
     pending.current = true;
@@ -97,15 +127,20 @@ export function ParticipantOnboarding({
     }
   }
 
-  const checkpoint = stage === "speech_check";
+  const checkpoint = stage === "valence_1d";
+  const checkingSpeech = stage === "speech_trials";
+  const checking = stage === "sound_check" || checkingSpeech;
+  const checkGoal = checkingSpeech ? 3 : 5;
+  const choices: AudioType[] = checkingSpeech ? ["tone", "silence", "speech"] : ["tone", "silence"];
+  const title = checkTitles[stage];
   const listening = trial?.playback === "playing";
   return (
     <main className={checkpoint ? "participant completion" : "participant"}>
       <div className="trial-heading">
         <h1 ref={heading} tabIndex={-1}>
-          {stage === "welcome" ? "Welcome" : checkpoint ? "Sound Check complete" : "Sound Check"}
+          {title}
         </h1>
-        {stage === "sound_check" && <span>{onboarding.correct} of 5 correct</span>}
+        {checking && <span>{onboarding.correct} of {checkGoal} correct</span>}
       </div>
 
       {stage === "welcome" && (
@@ -148,17 +183,25 @@ export function ParticipantOnboarding({
         </>
       )}
 
-      {stage === "sound_check" && trial && (
+      {stage === "speech_check" && (
+        <>
+          <p>You correctly identified five clips. Next, you’ll hear clips containing a tone, silence, or spoken English.</p>
+          <p>Identify each type of audio once to complete the Speech Check.</p>
+          <button disabled={busy} onClick={() => void act("begin")}>Start Speech Check</button>
+        </>
+      )}
+      {checking && trial && (
         <>
           <progress
             className="session-progress"
             value={onboarding.correct}
-            max={5}
-            aria-label="Correct Sound Check answers"
+            max={checkGoal}
+            aria-label={`Correct ${title} answers`}
           />
           <p>
-            Listen to the entire clip, then choose whether you heard the tone or
-            silence. Five correct answers complete the Sound Check.
+            {checkingSpeech
+              ? "Listen to the entire clip, then choose whether you heard a tone, silence, or spoken English."
+              : "Listen to the entire clip, then choose whether you heard the tone or silence. Five correct answers complete the Sound Check."}
           </p>
           {onboarding.last_correct !== undefined && (
             <p role="status" className="notice">
@@ -167,23 +210,23 @@ export function ParticipantOnboarding({
                 : "Incorrect"}
             </p>
           )}
-          <section className="playback" aria-label="Sound Check clip">
+          <section className="playback" aria-label={`${title} clip`}>
             <audio
               key={trial.audio_url}
               ref={audio}
               src={trial.audio_url}
               preload="auto"
-              onEnded={() => {
-                playingTrial.current = false;
-                void act("ended");
+              onPlaying={() => {
+                playbackStarted.current ??= performance.now();
               }}
+              onEnded={trialEnded}
               onPause={(event) => {
                 if (playingTrial.current && !event.currentTarget.ended) {
                   playingTrial.current = false;
                   void onInterrupt("Audio playback was interrupted.");
                 }
               }}
-              onError={() => void onInterrupt("The Sound Check clip could not be played.")}
+              onError={() => void onInterrupt(`The ${title} clip could not be played.`)}
             />
             <button
               type="button"
@@ -203,16 +246,16 @@ export function ParticipantOnboarding({
             <fieldset className="rating-scale" disabled={busy || trial.playback !== "ended"}>
               <legend>What did you hear?</legend>
               <div className="rating-choices">
-                {[true, false].map((tone) => (
-                  <label key={String(tone)}>
+                {choices.map((choice) => (
+                  <label key={choice}>
                     <input
                       type="radio"
-                      name="sound-answer"
-                      checked={answer === tone}
-                      onChange={() => setAnswer(tone)}
+                      name="audio-answer"
+                      checked={answer === choice}
+                      onChange={() => setAnswer(choice)}
                       required
                     />
-                    <span>{tone ? "Tone" : "Silence"}</span>
+                    <span>{audioLabels[choice]}</span>
                   </label>
                 ))}
               </div>
@@ -222,15 +265,20 @@ export function ParticipantOnboarding({
         </>
       )}
 
-      {stage === "sound_exhausted" && (
+      {(stage === "sound_exhausted" || stage === "speech_exhausted") && (
         <>
-          <p>You’ve used all available clips for this check. Select Restart to return to the headphone setup and try the Sound Check again.</p>
+          {onboarding.last_correct === false && <p role="status">Incorrect</p>}
+          <p>
+            {stage === "speech_exhausted"
+              ? "There are no more clips available for this attempt. Select Restart to try the Speech Check again. Your Sound Check is complete."
+              : "You’ve used all available clips for this check. Select Restart to return to the headphone setup and try the Sound Check again."}
+          </p>
           <button disabled={busy} onClick={() => void act("restart")}>Restart</button>
         </>
       )}
       {checkpoint && (
         <>
-          <p>You correctly identified five clips. This preview ends here, before the Speech Check.</p>
+          <p>You identified a tone, silence, and spoken English. This preview ends here, before Valence Calibration.</p>
           <button disabled={busy} onClick={() => void finish()}>Finish preview and return to Setup</button>
         </>
       )}

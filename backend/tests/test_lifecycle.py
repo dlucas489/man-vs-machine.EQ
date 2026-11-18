@@ -1,5 +1,6 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -220,6 +221,121 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(state["stage"], "sound_check")
         studies.initialize()
         self.assertEqual(self.store.list("sessions"), [])
+
+    def start_speech_check_session(self, *, only_shared_checks=False):
+        selections = self.onboarding_packs()
+        records = self.store.records()
+        checks = records["packs", "sound"]["items"]
+        # Exactly five sound trials makes the later cross-stage overlap deterministic.
+        records["packs", "sound"]["items"] = [checks[i] for i in (0, 1, 2, 5, 6)]
+        speech = records["packs", "pack-1"]["items"]
+        members = [checks[0], checks[6], speech[0]]
+        if not only_shared_checks:
+            members.extend([checks[3], checks[4], checks[7], checks[8], speech[1]])
+        records["packs", "speech"]["items"] = members
+        records["clips", "clip-1"]["duration"] = 8
+        self.store.persist(records)
+        session = self.start(self.open(onboarding_packs=selections))
+        state = self.onboarding_action(session["id"], session["onboarding"], "begin")
+        for _ in range(5):
+            clip_id = self.store.get("sessions", session["id"])["onboarding"]["trial"]["clip_id"]
+            state = self.listen_to_check(session["id"], state)
+            state = self.onboarding_action(session["id"], state, "answer",
+                                           contains_beep=clip_id in {"check-0", "check-1", "check-2"})
+        self.assertEqual(state["stage"], "speech_check")
+        return session["id"], state
+
+    def onboarding_action(self, session_id, state, kind, **values):
+        action = onboarding.OnboardingAction(action=kind, version=state["version"], **values)
+        return studies.update_onboarding(session_id, action)["onboarding"]
+
+    def listen_to_check(self, session_id, state):
+        with patch.object(onboarding, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+            state = self.onboarding_action(session_id, state, "play")
+        return self.onboarding_action(session_id, state, "ended")
+
+    def test_speech_check_plays_unheard_replacements_and_requires_each_class(self):
+        with TestClient(main.app) as client:
+            session_id, state = self.start_speech_check_session()
+            url = f"/api/sessions/{session_id}"
+            state = self.onboarding_action(session_id, state, "begin")
+            seen = set()
+            passed = set()
+            missed = None
+            for attempt in range(4):
+                self.assertEqual(state["stage"], "speech_trials")
+                trial = state["trial"]
+                self.assertEqual(trial["window_seconds"], 8)
+                self.assertNotIn("audio_type", trial)
+                self.assertNotIn("clip_id", trial)
+                self.assertEqual(client.get(trial["audio_url"]).status_code, 200)
+                clip_id = self.store.get("sessions", session_id)["onboarding"]["trial"]["clip_id"]
+                self.assertNotIn(clip_id, seen | {"check-0", "check-6"})
+                seen.add(clip_id)
+                correct = {"check-3": "tone", "check-4": "tone", "check-7": "silence",
+                           "check-8": "silence", "clip-1": "speech", "clip-2": "speech"}[clip_id]
+                if attempt == 0:
+                    for choice, status in [({"audio_type": correct}, 400), ({"audio_type": "music"}, 422),
+                                           ({"audio_type": correct, "contains_beep": True}, 422)]:
+                        self.assertEqual(client.post(url + "/onboarding", json={
+                            "action": "answer", "version": state["version"], **choice,
+                        }).status_code, status)
+                if attempt == 2:
+                    self.assertEqual(correct, missed)
+                if correct == "tone":
+                    with patch.object(onboarding, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+                        state = self.onboarding_action(session_id, state, "play")
+                    # The tone ended at 3 seconds, but the shared response window is 8.
+                    with patch.object(onboarding, "datetime", wraps=datetime) as clock:
+                        clock.now.return_value = datetime(2000, 1, 1, 0, 0, 4, tzinfo=timezone.utc)
+                        with self.assertRaises(ValueError):
+                            self.onboarding_action(session_id, state, "ended")
+                    state = self.onboarding_action(session_id, state, "ended")
+                else:
+                    state = self.listen_to_check(session_id, state)
+                if attempt == 1:
+                    missed = correct
+                    choice = "silence" if correct == "tone" else "tone"
+                else:
+                    choice = correct
+                    self.assertNotIn(correct, passed)
+                    passed.add(correct)
+                version = state["version"]
+                state = self.onboarding_action(session_id, state, "answer", audio_type=choice)
+                self.assertEqual(state["correct"], len(passed))
+                self.assertEqual(state["last_correct"], choice == correct)
+                payload = {"action": "answer", "version": version, "audio_type": choice}
+                self.assertEqual(client.post(url + "/onboarding", json=payload).json()["onboarding"], state)
+                self.assertEqual(client.post(url + "/onboarding", json={
+                    **payload, "audio_type": "speech" if choice != "speech" else "tone",
+                }).status_code, 400)
+                self.assertEqual(client.get(trial["audio_url"]).status_code, 404)
+            self.assertEqual(passed, {"tone", "silence", "speech"})
+            self.assertEqual(state["stage"], "valence_1d")
+            self.assertIsNone(client.get(url).json()["clip"])
+            self.assertEqual(client.post(url + "/ratings", json={
+                "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 3),
+            }).status_code, 400)
+            self.assertEqual(self.store.list("participants"), [])
+
+    def test_exhausted_speech_check_restarts_from_passed_sound_with_full_pool(self):
+        session_id, state = self.start_speech_check_session(only_shared_checks=True)
+        state = self.onboarding_action(session_id, state, "begin")
+        # The first attempt cannot cover all three classes with fresh clips.
+        self.assertEqual(state["stage"], "speech_exhausted")
+        self.assertNotIn("trial", state)
+        version = state["version"]
+        state = self.onboarding_action(session_id, state, "restart")
+        self.assertEqual(state["stage"], "speech_check")
+        self.assertGreater(state["version"], version)
+        state = self.onboarding_action(session_id, state, "begin")
+        answers = {"check-0": "tone", "check-6": "silence", "clip-1": "speech"}
+        for _ in range(3):
+            clip_id = self.store.get("sessions", session_id)["onboarding"]["trial"]["clip_id"]
+            state = self.listen_to_check(session_id, state)
+            state = self.onboarding_action(session_id, state, "answer", audio_type=answers.pop(clip_id))
+        self.assertEqual(answers, {})
+        self.assertEqual(state["stage"], "valence_1d")
 
     def test_experiment_lock_close_and_frozen_scores(self):
         experiment = self.open()
