@@ -98,12 +98,14 @@ function Protocol({ experiment }: { experiment: Experiment }) {
 function ClipList({
   pack,
   selected,
+  selectedElsewhere,
   onSelect,
   onRename,
   disabled,
 }: {
   pack: PackDetail;
   selected?: string[];
+  selectedElsewhere?: Set<string>;
   onSelect?: (id: string, checked: boolean) => void;
   onRename: (id: string, name: string) => Promise<void>;
   disabled: boolean;
@@ -133,7 +135,8 @@ function ClipList({
                 <td>
                   <input
                     type="checkbox"
-                    disabled={disabled}
+                    disabled={disabled || selectedElsewhere?.has(clip.id)}
+                    title={selectedElsewhere?.has(clip.id) ? "Selected from another pack" : undefined}
                     aria-label={`Include ${clip.name || clip.source_id}`}
                     checked={selected?.includes(clip.id) ?? false}
                     onChange={(event) =>
@@ -241,7 +244,17 @@ export function Setup({
   });
   const [notes, setNotes] = useState("");
   const [selectionPack, setSelectionPack] = useState<PackDetail | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selections, setSelections] = useState<Record<string, string[]>>({});
+  const sources = Object.entries(selections)
+    .filter(([, clipIds]) => clipIds.length)
+    .map(([packId, clipIds]) => ({ pack_id: packId, clip_ids: clipIds }));
+  const selected = selectionPack ? selections[selectionPack.id] ?? [] : [];
+  const selectedElsewhere = new Set(
+    sources
+      .filter((source) => source.pack_id !== selectionPack?.id)
+      .flatMap((source) => source.clip_ids),
+  );
+  const selectionCount = sources.reduce((total, source) => total + source.clip_ids.length, 0);
   const [inspectedPack, setInspectedPack] = useState<PackDetail | null>(null);
   const inspectedPackId = inspectedPack?.id;
   const selectionPackId = creatingPack && packMethod === "selection"
@@ -425,10 +438,8 @@ export function Setup({
     setNonSpeech(pack?.non_speech ?? false);
     setName(`Audio Pack ${catalog.packs.length + 1}`);
     setNotes("");
-    if (pack) {
-      setSelectionPack(pack);
-      setSelected(pack.items.map((item) => item.clip_id));
-    }
+    setSelectionPack(pack ?? null);
+    setSelections(pack ? { [pack.id]: pack.items.map((item) => item.clip_id) } : {});
     setCreatingPack(true);
     window.setTimeout(
       () =>
@@ -477,10 +488,12 @@ export function Setup({
       await api(`/packs/${pack.id}`, "DELETE");
       setDeleteTarget(null);
       if (inspectedPack?.id === pack.id) setInspectedPack(null);
-      if (selectionPack?.id === pack.id) {
-        setSelectionPack(null);
-        setSelected([]);
-      }
+      if (selectionPack?.id === pack.id) setSelectionPack(null);
+      setSelections((previous) => {
+        const next = { ...previous };
+        delete next[pack.id];
+        return next;
+      });
       if (packId === pack.id) setPackId("");
       setNotice(
         `${pack.name} was deleted. Audio files, reference scores, and model scores were kept.`,
@@ -779,8 +792,7 @@ export function Setup({
                         })
                       : await api<Pack>("/packs/selection", "POST", {
                           name: name.trim(),
-                          parent_pack_id: selectionPack?.id,
-                          clip_ids: selected,
+                          sources,
                           non_speech: nonSpeech,
                           notes,
                         });
@@ -946,14 +958,16 @@ export function Setup({
                 ) : packMethod === "selection" ? (
                   <>
                     <div className="narrow">
-                      <Field label="Source Audio Pack">
+                      <Field
+                        label="Browse a source Audio Pack"
+                        hint="Switch packs to add more clips to this selection."
+                      >
                         <select
                           value={selectionPack?.id || ""}
                           onChange={(event) => {
                             const id = event.target.value;
                             if (!id) {
                               setSelectionPack(null);
-                              setSelected([]);
                               return;
                             }
                             void perform(
@@ -963,9 +977,6 @@ export function Setup({
                                   `/packs/${id}`,
                                 );
                                 setSelectionPack(pack);
-                                setSelected(
-                                  pack.items.map((item) => item.clip_id),
-                                );
                               },
                               false,
                             );
@@ -976,10 +987,17 @@ export function Setup({
                             <option key={pack.id} value={pack.id}>
                               {pack.name} · {pack.items.length}{" "}
                               {pack.items.length === 1 ? "clip" : "clips"}
+                              {!!selections[pack.id]?.length && " · " + selections[pack.id].length + " selected"}
                             </option>
                           ))}
                         </select>
                       </Field>
+                      <p className="muted" role="status">
+                        {selectionCount} {selectionCount === 1 ? "clip" : "clips"} selected
+                        {sources.length > 0 && (
+                          <> across {sources.length} {sources.length === 1 ? "pack" : "packs"}</>
+                        )}
+                      </p>
                     </div>
                     {selectionPack && (
                       <>
@@ -1006,9 +1024,12 @@ export function Setup({
                             className="link-button"
                             type="button"
                             onClick={() =>
-                              setSelected(
-                                selectionPack.clips.map((clip) => clip.id),
-                              )
+                              setSelections((previous) => ({
+                                ...previous,
+                                [selectionPack.id]: selectionPack.clips
+                                  .filter((clip) => !selectedElsewhere.has(clip.id))
+                                  .map((clip) => clip.id),
+                              }))
                             }
                           >
                             Select all
@@ -1016,9 +1037,11 @@ export function Setup({
                           <button
                             className="link-button"
                             type="button"
-                            onClick={() => setSelected([])}
+                            onClick={() =>
+                              setSelections((previous) => ({ ...previous, [selectionPack.id]: [] }))
+                            }
                           >
-                            Clear selection
+                            Clear this pack
                           </button>
                         </div>
                         <ClipList
@@ -1026,12 +1049,17 @@ export function Setup({
                           disabled={!!busy}
                           onRename={(id, name) => rename("audio", id, name)}
                           selected={selected}
+                          selectedElsewhere={selectedElsewhere}
                           onSelect={(id, checked) =>
-                            setSelected((previous) =>
-                              checked
-                                ? [...previous, id]
-                                : previous.filter((value) => value !== id),
-                            )
+                            setSelections((previous) => {
+                              const clips = previous[selectionPack.id] ?? [];
+                              return {
+                                ...previous,
+                                [selectionPack.id]: checked
+                                  ? [...clips, id]
+                                  : clips.filter((value) => value !== id),
+                              };
+                            })
                           }
                         />
                       </>
@@ -1056,7 +1084,7 @@ export function Setup({
                     disabled={
                       !name.trim() ||
                       (packMethod === "import" && (!csv.trim() || (!sourceRoot.trim() && !archive.trim()))) ||
-                      (packMethod === "selection" && !selected.length)
+                      (packMethod === "selection" && !selectionCount)
                     }
                   >
                     {busy === "pack" ? "Creating pack…" : "Create Audio Pack"}

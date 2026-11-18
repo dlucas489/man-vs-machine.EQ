@@ -16,7 +16,7 @@ import httpx
 import soundfile as sf
 
 from .config import DATA, ROOT, RUNTIME
-from .schemas import PackImport, normalize
+from .schemas import PackImport, PackSource, normalize
 from .storage import identifier, store, timestamp
 
 MAX_CLIP_BYTES = 100 * 1024 * 1024
@@ -256,28 +256,44 @@ def import_pack(request: PackImport):
 
 
 def select_pack(request):
-    parent = store.get("packs", request.parent_pack_id)
-    chosen = set(request.clip_ids)
-    available = {item["clip_id"] for item in parent["items"]}
-    if not chosen.issubset(available) or len(chosen) != len(request.clip_ids):
-        raise ValueError("Choose unique clips from the parent pack")
-    items = [item for item in parent["items"] if item["clip_id"] in chosen]
-    if not request.non_speech and any(not item.get("reference_id") for item in items):
-        raise ValueError("Choose Non-Speech Audio to include clips without VAD references")
-    return store.save(
-        "packs",
-        {
+    sources = request.sources or [PackSource(
+        pack_id=request.parent_pack_id, clip_ids=request.clip_ids
+    )]
+    parent_ids = [source.pack_id for source in sources]
+    clip_ids = [clip_id for source in sources for clip_id in source.clip_ids]
+    if len(set(parent_ids)) != len(parent_ids) or len(set(clip_ids)) != len(clip_ids):
+        raise ValueError("Choose each source pack and clip only once")
+
+    with store.writing():
+        records = store.records()
+        parents = [records[("packs", pack_id)] for pack_id in parent_ids]
+        items = []
+        for source, parent in zip(sources, parents):
+            chosen = set(source.clip_ids)
+            matches = [item for item in parent["items"] if item["clip_id"] in chosen]
+            if len(matches) != len(chosen):
+                raise ValueError("Choose clips that belong to the selected source Audio Pack")
+            items.extend(matches)
+        if not request.non_speech and any(not item.get("reference_id") for item in items):
+            raise ValueError("Choose Non-Speech Audio to include clips without VAD references")
+
+        pack = {
             "id": identifier("pack"),
             "name": request.name,
-            "dataset": parent["dataset"],
+            "dataset": parents[0]["dataset"] if len(parents) == 1 else "Multiple audio sources",
             "notes": request.notes,
             "created_at": timestamp(),
-            "parent_pack_id": parent["id"],
-            "source": parent["source"],
+            "source": parents[0]["source"] if len(parents) == 1 else "Audio Pack selection",
             "items": items,
             "non_speech": request.non_speech,
-        },
-    )
+        }
+        if len(parents) == 1:
+            pack["parent_pack_id"] = parent_ids[0]
+        else:
+            pack["parent_pack_ids"] = parent_ids
+        records[("packs", pack["id"])] = pack
+        store.persist(records)
+    return pack
 
 
 def delete_pack(pack_id):
