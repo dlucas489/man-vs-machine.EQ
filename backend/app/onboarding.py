@@ -4,8 +4,9 @@ import random
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
+from . import calibration
 from .schemas import Input
 from .storage import identifier, timestamp
 
@@ -14,16 +15,24 @@ SAMPLE_TRIALS = ("02", "04", "05", "07", "10")
 
 
 class OnboardingAction(Input):
-    action: Literal["begin", "play", "ended", "answer", "restart"]
+    action: Literal["begin", "play", "ended", "answer", "restart", "continue"]
     version: int = Field(ge=0, strict=True)
     contains_beep: bool | None = Field(default=None, strict=True)
     audio_type: Literal["tone", "silence", "speech"] | None = None
+    score: float | None = Field(default=None, strict=True, ge=1, le=5)
+
+    @field_validator("score")
+    @classmethod
+    def half_points(cls, value):
+        if value is not None and not (2 * value).is_integer():
+            raise ValueError("Choose a half-point on the 1–5 scale")
+        return value
 
     @model_validator(mode="after")
     def answer_requires_choice(self):
-        choices = sum(value is not None for value in (self.contains_beep, self.audio_type))
+        choices = sum(value is not None for value in (self.contains_beep, self.audio_type, self.score))
         if choices != (1 if self.action == "answer" else 0):
-            raise ValueError("Submit exactly one choice when answering a listening trial")
+            raise ValueError("Submit exactly one choice when answering a trial")
         return self
 
 
@@ -128,6 +137,23 @@ def answer_listening_trial(state, request):
             del state["window_seconds"]
 
 
+def update_playback(state, action, records):
+    trial = state["trial"]
+    if action == "play" and trial["playback"] == "ready":
+        trial.update(playback="playing", started_at=timestamp())
+        if state["stage"] in ("sound_check", "speech_trials"):
+            state["heard"].append(trial["clip_id"])
+    elif action == "ended" and trial["playback"] == "playing":
+        duration = records[("clips", trial["clip_id"])]["duration"]
+        elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(trial["started_at"])
+        minimum_seconds = state.get("window_seconds", max(0, duration - 0.5))
+        if elapsed.total_seconds() < minimum_seconds:
+            raise ValueError("Listen to the complete clip before answering")
+        trial["playback"] = "ended"
+    else:
+        raise ValueError("Finish the current listening step first")
+
+
 def apply_action(state, request, experiment, records):
     # A retried request can recover its response without consuming another recording.
     submitted = request.model_dump(exclude_none=True)
@@ -137,7 +163,11 @@ def apply_action(state, request, experiment, records):
         raise ValueError("This onboarding step is no longer current")
     action = request.action
     stage = state["stage"]
-    if action == "begin" and stage == "welcome":
+    if action in ("play", "ended") and "trial" in state:
+        update_playback(state, action, records)
+    elif calibration.dimension_for(state) is not None:
+        calibration.step(state, request, experiment, records)
+    elif action == "begin" and stage == "welcome":
         begin_sound_check(state, experiment["onboarding_items"])
     elif action == "begin" and stage == "speech_check":
         begin_speech_check(state, experiment["onboarding_items"]["speech_check"], records)
@@ -149,22 +179,10 @@ def apply_action(state, request, experiment, records):
                       "sound_heard": state["sound_heard"], "speech_restarted": True}
         state.clear()
         state.update(checkpoint)
-    elif stage in ("sound_check", "speech_trials"):
-        trial = state["trial"]
-        if action == "play" and trial["playback"] == "ready":
-            trial.update(playback="playing", started_at=timestamp())
-            state["heard"].append(trial["clip_id"])
-        elif action == "ended" and trial["playback"] == "playing":
-            duration = records[("clips", trial["clip_id"])]["duration"]
-            elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(trial["started_at"])
-            minimum_seconds = state.get("window_seconds", max(0, duration - 0.5))
-            if elapsed.total_seconds() < minimum_seconds:
-                raise ValueError("Listen to the complete clip before answering")
-            trial["playback"] = "ended"
-        elif action == "answer" and trial["playback"] == "ended":
-            answer_listening_trial(state, request)
-        else:
+    elif stage in ("sound_check", "speech_trials") and action == "answer":
+        if state["trial"]["playback"] != "ended":
             raise ValueError("Finish the current listening step first")
+        answer_listening_trial(state, request)
     else:
         raise ValueError("This action is unavailable at this onboarding stage")
     state.update(version=request.version + 1, last_action=submitted)
@@ -177,7 +195,13 @@ def participant_view(session):
         result["preview_url"] = f"/api/sound-check/sample/{state['sample']}"
     if "last_correct" in state:
         result["last_correct"] = state["last_correct"]
-    if state["stage"] in ("sound_check", "speech_trials"):
+    dimension = calibration.dimension_for(state)
+    if dimension is not None:
+        result["dimension"] = dimension
+    if state["stage"] == "1d_feedback":
+        result["feedback"] = state["feedback"]
+        result["reference_score"] = state["feedback"]["reference"]
+    if "trial" in state:
         trial = state["trial"]
         result["trial"] = {
             "audio_url": f"/api/sessions/{session['id']}/onboarding/audio/{trial['id']}",
@@ -185,4 +209,6 @@ def participant_view(session):
         }
         if state["stage"] == "speech_trials":
             result["trial"]["window_seconds"] = state["window_seconds"]
+        if state["stage"] == "1d_demo" and trial["playback"] == "ended":
+            result["reference_score"] = trial["reference_score"]
     return result

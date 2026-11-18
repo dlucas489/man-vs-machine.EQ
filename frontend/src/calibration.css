@@ -1,0 +1,75 @@
+.calibration-lesson {
+  margin: 1.5rem 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.rating-scale.calibration-scale {
+  margin: 0 0 1.25rem;
+  padding: 0;
+  border: 0;
+}
+
+.rating-scale.calibration-scale legend {
+  padding: 0;
+  margin-bottom: 0.65rem;
+}
+
+.calibration-figures,
+.calibration-scale .calibration-values {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: clamp(2px, 0.7vw, 8px);
+  align-items: end;
+}
+
+.calibration-figures img {
+  width: 100%;
+  height: clamp(45px, 10vw, 76px);
+  object-fit: contain;
+  object-position: bottom;
+}
+
+.calibration-values {
+  margin: 0.5rem 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.calibration-tick {
+  display: block;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 0.35rem 0;
+}
+
+.calibration-tick[data-reference] {
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.calibration-tick[data-result="pass"],
+.calibration-result[data-result="pass"] {
+  background: #e5f2e8;
+  color: #164a2e;
+}
+
+.calibration-tick[data-result="miss"],
+.calibration-result[data-result="miss"] {
+  background: #fae9e5;
+  color: #822b21;
+}
+
+.calibration-tick[data-result] {
+  font-weight: 700;
+}
+
+.calibration-result {
+  margin-bottom: 1.5rem;
+  border-radius: 6px;
+  padding: 1rem 1.25rem;
+}
+
+.calibration-result p {
+  margin: 0.35rem 0 0;
+}

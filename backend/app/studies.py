@@ -279,7 +279,7 @@ def onboarding_audio(session_id, trial_id):
     session = records[("sessions", session_id)]
     state = session.get("onboarding", {})
     trial = state.get("trial", {})
-    if state.get("stage") not in ("sound_check", "speech_trials") or trial.get("id") != trial_id:
+    if trial.get("id") != trial_id:
         raise KeyError("This listening trial is no longer current")
     return store.data / records[("clips", trial["clip_id"])]["file"]
 

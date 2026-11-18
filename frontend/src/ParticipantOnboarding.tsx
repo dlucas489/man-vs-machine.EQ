@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
+import { DimensionCalibration } from "./DimensionCalibration";
 import type { OnboardingView, SessionView } from "./types";
 
-type Action = "begin" | "play" | "ended" | "answer" | "restart";
+type Action = "begin" | "play" | "ended" | "answer" | "continue" | "restart";
 const checkTitles: Record<OnboardingView["stage"], string> = {
   welcome: "Welcome",
   sound_check: "Sound Check",
@@ -10,7 +11,14 @@ const checkTitles: Record<OnboardingView["stage"], string> = {
   speech_check: "Sound Check complete",
   speech_trials: "Speech Check",
   speech_exhausted: "Speech Check",
-  valence_1d: "Speech Check complete",
+  valence_1d: "Rating the speaker’s voice",
+  arousal_1d: "Understanding arousal",
+  dominance_1d: "Understanding dominance",
+  "1d_demo": "example",
+  "1d_practice": "practice",
+  "1d_feedback": "practice feedback",
+  "1d_exhausted": "practice",
+  examples: "Calibration practice complete",
 };
 const audioLabels = { tone: "Tone", silence: "Silence", speech: "Speech" };
 type AudioType = keyof typeof audioLabels;
@@ -57,7 +65,7 @@ export function ParticipantOnboarding({
     heading.current?.focus();
   }, [stage, trial?.audio_url]);
 
-  async function act(action: Action, choice?: AudioType) {
+  async function act(action: Action, response: { contains_beep?: boolean; audio_type?: AudioType; score?: number } = {}) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -66,9 +74,7 @@ export function ParticipantOnboarding({
       const next = await api<SessionView>(`/sessions/${sessionId}/onboarding`, "POST", {
         version: onboarding.version,
         action,
-        ...(choice && (stage === "speech_trials"
-          ? { audio_type: choice }
-          : { contains_beep: choice === "tone" })),
+        ...response,
       });
       onUpdate(next);
       if (action === "play" && audio.current) {
@@ -76,7 +82,7 @@ export function ParticipantOnboarding({
         await audio.current.play();
       }
     } catch (problem) {
-      await onInterrupt(`The listening check was interrupted. ${message(problem)}`);
+      await onInterrupt(`The session was interrupted. ${message(problem)}`);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -127,13 +133,47 @@ export function ParticipantOnboarding({
     }
   }
 
-  const checkpoint = stage === "valence_1d";
+  const checkpoint = stage === "examples";
   const checkingSpeech = stage === "speech_trials";
   const checking = stage === "sound_check" || checkingSpeech;
   const checkGoal = checkingSpeech ? 3 : 5;
   const choices: AudioType[] = checkingSpeech ? ["tone", "silence", "speech"] : ["tone", "silence"];
-  const title = checkTitles[stage];
+  const dimension = onboarding.dimension;
+  const title = dimension && stage.startsWith("1d_")
+    ? `${dimension[0].toUpperCase()}${dimension.slice(1)} ${checkTitles[stage]}`
+    : checkTitles[stage];
   const listening = trial?.playback === "playing";
+  const player = trial && (
+    <section className="playback" aria-label={`${title} clip`}>
+      <audio
+        key={trial.audio_url}
+        ref={audio}
+        src={trial.audio_url}
+        preload="auto"
+        onPlaying={() => {
+          playbackStarted.current ??= performance.now();
+        }}
+        onEnded={trialEnded}
+        onPause={(event) => {
+          if (playingTrial.current && !event.currentTarget.ended) {
+            playingTrial.current = false;
+            void onInterrupt("Audio playback was interrupted.");
+          }
+        }}
+        onError={() => void onInterrupt(`The ${title} clip could not be played.`)}
+      />
+      <button
+        type="button"
+        className="listen-button"
+        disabled={busy || trial.playback !== "ready"}
+        onClick={() => void act("play")}
+      >
+        {listening
+          ? "Listening…"
+          : trial.playback === "ended" ? "Listening complete" : "Listen to clip"}
+      </button>
+    </section>
+  );
   return (
     <main className={checkpoint ? "participant completion" : "participant"}>
       <div className="trial-heading">
@@ -210,38 +250,12 @@ export function ParticipantOnboarding({
                 : "Incorrect"}
             </p>
           )}
-          <section className="playback" aria-label={`${title} clip`}>
-            <audio
-              key={trial.audio_url}
-              ref={audio}
-              src={trial.audio_url}
-              preload="auto"
-              onPlaying={() => {
-                playbackStarted.current ??= performance.now();
-              }}
-              onEnded={trialEnded}
-              onPause={(event) => {
-                if (playingTrial.current && !event.currentTarget.ended) {
-                  playingTrial.current = false;
-                  void onInterrupt("Audio playback was interrupted.");
-                }
-              }}
-              onError={() => void onInterrupt(`The ${title} clip could not be played.`)}
-            />
-            <button
-              type="button"
-              className="listen-button"
-              disabled={busy || trial.playback !== "ready"}
-              onClick={() => void act("play")}
-            >
-              {listening
-                ? "Listening…"
-                : trial.playback === "ended" ? "Listening complete" : "Listen to clip"}
-            </button>
-          </section>
+          {player}
           <form onSubmit={(event) => {
             event.preventDefault();
-            if (answer !== null && trial.playback === "ended") void act("answer", answer);
+            if (answer !== null && trial.playback === "ended") {
+              void act("answer", checkingSpeech ? { audio_type: answer } : { contains_beep: answer === "tone" });
+            }
           }}>
             <fieldset className="rating-scale" disabled={busy || trial.playback !== "ended"}>
               <legend>What did you hear?</legend>
@@ -276,9 +290,19 @@ export function ParticipantOnboarding({
           <button disabled={busy} onClick={() => void act("restart")}>Restart</button>
         </>
       )}
+      {dimension && !checkpoint && (
+        <DimensionCalibration
+          key={`${stage}-${trial?.audio_url ?? dimension}`}
+          dimension={dimension}
+          onboarding={onboarding}
+          busy={busy}
+          player={player}
+          onAction={(action, score) => void act(action, { score })}
+        />
+      )}
       {checkpoint && (
         <>
-          <p>You identified a tone, silence, and spoken English. This preview ends here, before Valence Calibration.</p>
+          <p>You’ve practiced valence, arousal, and dominance. This preview ends here, before the SER Examples.</p>
           <button disabled={busy} onClick={() => void finish()}>Finish preview and return to Setup</button>
         </>
       )}
