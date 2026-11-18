@@ -3,6 +3,7 @@ export type Dimension = (typeof dimensions)[number];
 export type VAD = Record<Dimension, number>;
 export type Scale = { minimum: number; maximum: number; step: number };
 export type PackItem = {
+  sha256?: string | null;
   clip_id: string;
   reference_id?: string;
   contains_beep?: boolean;
@@ -36,7 +37,17 @@ export type Clip = {
 };
 export type PackDetail = Pack & { clips: Clip[] };
 type StudyClip = Clip & { reference: NonNullable<Clip["reference"]> };
+export type OnboardingRole =
+  | "sound_check"
+  | "speech_check"
+  | "valence_1d"
+  | "arousal_1d"
+  | "dominance_1d"
+  | "examples"
+  | "calibration_3d";
+
 export type Experiment = {
+  onboarding_packs?: Record<OnboardingRole, string>;
   id: string;
   name: string;
   pack_id: string;
@@ -61,7 +72,16 @@ export type SessionRecord = {
   dimension_order: Dimension[];
   completed_at: string | null;
 };
+export type OnboardingView = {
+  stage: "welcome" | "sound_check" | "sound_exhausted" | "speech_check";
+  version: number;
+  correct: number;
+  preview_url?: string;
+  trial?: { audio_url: string; playback: "ready" | "playing" | "ended" };
+  last_correct?: boolean;
+};
 export type SessionView = {
+  onboarding?: OnboardingView;
   id: string;
   participant: string;
   position: number;

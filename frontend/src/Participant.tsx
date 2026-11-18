@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
+import { ParticipantOnboarding } from "./ParticipantOnboarding";
 import {
   dimensions,
   type Dimension,
@@ -143,7 +144,9 @@ export function Participant({
         <p role="alert">{failure}</p>
         <p>
           {discarded
-            ? "This attempt and its responses have been discarded. Please return the device to the researcher."
+            ? session.onboarding
+              ? "This attempt has ended. Return to Setup to start a fresh run."
+              : "This attempt and its responses have been discarded. Please return the device to the researcher."
             : "This attempt cannot continue. Its responses must be discarded before starting again."}
         </p>
         {discardError && (
@@ -153,7 +156,7 @@ export function Participant({
         )}
         {discarded ? (
           <button onClick={() => void onReturn()}>
-            Researcher: return to Setup
+            {session.onboarding ? "Return to Setup" : "Researcher: return to Setup"}
           </button>
         ) : (
           <button disabled={busy} onClick={() => void discard(failure)}>
@@ -162,6 +165,18 @@ export function Participant({
         )}
       </main>
     );
+  if (session.onboarding)
+    return (
+      <ParticipantOnboarding
+        key={session.id}
+        sessionId={session.id}
+        onboarding={session.onboarding}
+        onUpdate={onUpdate}
+        onInterrupt={discard}
+        onReturn={onReturn}
+      />
+    );
+
   if (session.completed_at || !session.clip)
     return (
       <main className="participant completion">

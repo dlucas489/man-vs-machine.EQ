@@ -26,7 +26,11 @@ Creation also prepares audEERING, Odyssey, and Whisper scores for every clip. Ex
 
 ## Open an experiment
 
-Choose a ready Audio Pack, name the experiment, and review the instructions, participant scale, clip order, VAD input order, and maximum listens. The defaults are 1–7 ratings, random clip order per participant, fixed Valence → Arousal → Dominance input order, and one listen. Under **Edit participant instructions and protocol**, clip order and VAD input order can each be set to fixed or random independently. Opening the experiment fixes its protocol, selected recordings, references, and model prediction records. Later pack preparation cannot change those comparisons.
+New experiments use eight handcrafted Audio Packs in this order: Sound Check, Speech Check, Valence 1D, Arousal 1D, Dominance 1D, SER Examples, Combined 3D Calibration, and Collection. Setup lists the eligible packs for each role. It flags recordings shared between roles and lets you proceed. The first clip of each 1D pack is its demonstration and subsequent clips are practice. SER Examples is the listening-only set. Opening the experiment saves the pack assignments, clip roles, reference IDs, collection model scores, and 1–5 half-point scale.
+
+The current enriched participant flow includes welcome and Sound Check. The participant can play or pause the looping sample before starting. Five correct responses pass the check, with two or three tones and the remaining responses silent. A miss draws a fresh clip of the same type and retains the correct count. If that pool runs out, **Restart** returns to the welcome screen. Passing reaches the Speech Check handoff. **Finish preview and return to Setup** clears the attempt. The later participant stages are reserved for subsequent increments.
+
+Previously saved single-pack experiments use their saved settings and start at the first collection clip.
 
 Only one experiment can be open at a time. **Close experiment** ends collection while retaining its data. A closed experiment cannot collect more participants; **Copy settings for next experiment** fills a new configuration for review before opening it.
 

@@ -5,7 +5,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import analysis, catalog, inference, studies
-from .config import DATA
+from .config import DATA, ROOT
+from .onboarding import OnboardingAction, SAMPLE_TRIALS
 from .schemas import (
     ExperimentInput,
     NameInput,
@@ -135,6 +136,24 @@ def create_session(request: SessionInput):
 @app.get("/api/sessions/{session_id}")
 def get_session(session_id: str):
     return studies.session_view(session_id)
+
+
+@app.get("/api/sound-check/sample/{number}")
+def sound_check_sample(number: str):
+    if number not in SAMPLE_TRIALS:
+        raise KeyError("Unknown sample")
+    sample = ROOT / "data" / "audio" / "beeps-and-nonbeeps" / f"trial_{number}.wav"
+    return FileResponse(sample, media_type="audio/wav")
+
+
+@app.get("/api/sessions/{session_id}/onboarding/audio/{trial_id}")
+def onboarding_audio(session_id: str, trial_id: str):
+    return FileResponse(studies.onboarding_audio(session_id, trial_id))
+
+
+@app.post("/api/sessions/{session_id}/onboarding")
+def update_onboarding(session_id: str, request: OnboardingAction):
+    return studies.update_onboarding(session_id, request)
 
 
 @app.post("/api/sessions/{session_id}/play")

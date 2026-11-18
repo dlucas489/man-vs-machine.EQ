@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from app import analysis, catalog, inference, main, storage, studies, worker
+from app import analysis, catalog, inference, main, onboarding, storage, studies, worker
 from app.schemas import ExperimentInput, RatingInput, RunInput, SessionInput
 from app.storage import Store
 
@@ -84,6 +84,142 @@ class StudyTests(unittest.TestCase):
         for position in range(session["total"]):
             session = self.answer(session, position)
         return session
+
+    def onboarding_packs(self):
+        records = self.store.records()
+        items = []
+        for index in range(10):
+            clip_id = f"check-{index}"
+            records[("clips", clip_id)] = {
+                **records[("clips", "clip-1")], "id": clip_id,
+            }
+            items.append({"clip_id": clip_id, "contains_beep": index < 5})
+        speech = records[("packs", "pack-1")]["items"]
+        third = {**speech[0], "clip_id": "clip-3", "reference_id": "ref-3"}
+        records[("clips", "clip-3")] = {**records[("clips", "clip-1")], "id": "clip-3"}
+        records[("reference", "ref-3")] = {
+            **records[("reference", "ref-1")], "id": "ref-3", "clip_id": "clip-3",
+        }
+        for pack_id, members in {
+            "sound": items,
+            "speech": [items[0], items[-1], speech[0]],
+            "calibration": [*speech, third],
+        }.items():
+            records[("packs", pack_id)] = {
+                "id": pack_id, "name": pack_id, "items": members, "non_speech": True,
+                "created_at": "2026-11-18",
+            }
+        self.store.persist(records)
+        return {
+            "sound_check": "sound", "speech_check": "speech",
+            "valence_1d": "pack-1", "arousal_1d": "pack-1", "dominance_1d": "pack-1",
+            "examples": "pack-1", "calibration_3d": "calibration",
+        }
+
+    def start_sound_check_session(self):
+        return self.start(self.open(onboarding_packs=self.onboarding_packs()))
+
+    def test_open_freezes_enriched_roles_and_allows_shared_recordings(self):
+        selections = self.onboarding_packs()
+        with self.assertRaisesRegex(ValueError, "listening-check answer key"):
+            self.open(onboarding_packs={**selections, "sound_check": "pack-1"})
+        experiment = self.open(onboarding_packs=selections)
+        saved = self.store.get("experiments", experiment["id"])
+        self.assertEqual(saved["scale"], {"minimum": 1, "maximum": 5, "step": 0.5})
+        self.assertEqual(saved["onboarding_packs"], selections)
+        items = saved["onboarding_items"]
+        self.assertEqual([i["purpose"] for i in items["valence_1d"]], ["demo", "practice"])
+        self.assertEqual([i["audio_type"] for i in items["speech_check"]], ["tone", "silence", "speech"])
+        self.assertEqual(len(items["calibration_3d"]), 3)
+        with self.assertRaisesRegex(ValueError, "experiments using this Audio Pack"):
+            catalog.delete_pack("sound")
+
+    def test_sound_check_gates_collection_and_replaces_only_missed_trials(self):
+        with TestClient(main.app) as client:
+            session = self.start_sound_check_session()
+            url = f"/api/sessions/{session['id']}"
+            state = session["onboarding"]
+            self.assertIsNone(session["clip"])
+            self.assertEqual(state["stage"], "welcome")
+            self.assertEqual(client.get(state["preview_url"]).content[:4], b"RIFF")
+
+            def action(kind, **extra):
+                payload = {"action": kind, "version": state["version"], **extra}
+                response = client.post(f"{url}/onboarding", json=payload)
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()["onboarding"]
+
+            state = action("begin")
+            first_uri = state["trial"]["audio_url"]
+            self.assertEqual(client.get(first_uri).content, b"audio-1")
+            self.assertEqual(client.post(f"{url}/onboarding", json={
+                "action": "answer", "version": state["version"], "contains_beep": False,
+            }).status_code, 400)
+            successes = []
+            heard = []
+            for attempt in range(6):
+                saved = self.store.get("sessions", session["id"])["onboarding"]
+                clip_id = saved["trial"]["clip_id"]
+                self.assertNotIn(clip_id, heard)
+                heard.append(clip_id)
+                tone = int(clip_id.split("-")[1]) < 5
+                self.assertNotIn(clip_id, state["trial"]["audio_url"])
+                with patch.object(onboarding, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+                    state = action("play")
+                state = action("ended")
+                if attempt:
+                    successes.append(tone)
+                else:
+                    first_type = tone
+                if attempt == 1:
+                    self.assertEqual(tone, first_type)
+                previous = state["version"]
+                choice = tone if attempt else not tone
+                state = action("answer", contains_beep=choice)
+                repeated = client.post(f"{url}/onboarding", json={
+                    "action": "answer", "version": previous, "contains_beep": choice,
+                })
+                self.assertEqual(repeated.json()["onboarding"], state)
+                self.assertEqual(state["correct"], attempt)
+                self.assertEqual(state["last_correct"], bool(attempt))
+            self.assertEqual(state["stage"], "speech_check")
+            self.assertIn(sum(successes), (2, 3))
+            self.assertEqual(client.get(first_uri).status_code, 404)
+            self.assertIsNone(client.get(url).json()["clip"])
+            for route in ("play", "ended", "ratings"):
+                payload = {"position": 0}
+                if route == "ratings":
+                    payload["values"] = dict.fromkeys(studies.DIMENSIONS, 3)
+                self.assertEqual(client.post(f"{url}/{route}", json=payload).status_code, 400)
+            self.assertEqual(self.store.list("participants"), [])
+
+    def test_exhausted_sound_check_restarts_at_welcome_and_rejects_stale_actions(self):
+        session = self.start_sound_check_session()
+        state = session["onboarding"]
+
+        def action(kind, **extra):
+            return studies.update_onboarding(session["id"], onboarding.OnboardingAction(
+                action=kind, version=state["version"], **extra,
+            ))["onboarding"]
+
+        state = action("begin")
+        for _ in range(5):
+            saved = self.store.get("sessions", session["id"])["onboarding"]
+            expected = saved["targets"][-1] == "tone"
+            with patch.object(onboarding, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+                state = action("play")
+            state = action("ended")
+            state = action("answer", contains_beep=not expected)
+        self.assertEqual(state["stage"], "sound_exhausted")
+        self.assertNotIn("trial", state)
+        state = action("restart")
+        self.assertEqual((state["stage"], state["correct"]), ("welcome", 0))
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            studies.update_onboarding(session["id"], onboarding.OnboardingAction(action="begin", version=0))
+        state = action("begin")
+        self.assertEqual(state["stage"], "sound_check")
+        studies.initialize()
+        self.assertEqual(self.store.list("sessions"), [])
 
     def test_experiment_lock_close_and_frozen_scores(self):
         experiment = self.open()

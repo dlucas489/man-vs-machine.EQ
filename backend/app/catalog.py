@@ -289,7 +289,9 @@ def delete_pack(pack_id):
         records[("packs", pack_id)]
         experiments = [
             record["name"] for (kind, _), record in records.items()
-            if kind == "experiments" and record["pack_id"] == pack_id
+            if kind == "experiments" and (
+                record["pack_id"] == pack_id or pack_id in (record.get("onboarding_packs") or {}).values()
+            )
         ]
         if experiments:
             raise ValueError(

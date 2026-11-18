@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
+import { AssignedExperimentPacks, ExperimentPackFields, type PackAssignments } from "./ExperimentPacks";
 import { EditableName, Field, ScaleFields, number } from "./components";
 import type {
   Catalog,
@@ -76,7 +77,7 @@ function Protocol({ experiment }: { experiment: Experiment }) {
           <dt>VAD input order</dt>
           <dd>
             {experiment.input_order === "random"
-              ? "Random per participant"
+              ? (experiment.onboarding_packs ? "Random per collection clip" : "Random per participant")
               : experiment.input_order === "fixed"
                 ? "Valence → Arousal → Dominance"
                 : "Counterbalanced per participant"}
@@ -214,15 +215,8 @@ export function Setup({
   const [experimentName, setExperimentName] = useState(
     `Experiment ${catalog.experiments.length + 1}`,
   );
-  const [packId, setPackId] = useState("");
+  const [assignments, setAssignments] = useState<PackAssignments>({});
   const [instructions, setInstructions] = useState(defaultInstructions);
-  const [scale, setScale] = useState<Scale>({
-    minimum: 1,
-    maximum: 7,
-    step: 1,
-  });
-  const [order, setOrder] = useState<"random" | "fixed">("random");
-  const [inputOrder, setInputOrder] = useState<"random" | "fixed">("fixed");
   const [maxPlays, setMaxPlays] = useState(1);
   const [creatingPack, setCreatingPack] = useState(false);
   const [packMethod, setPackMethod] = useState<"import" | "selection">(
@@ -274,12 +268,8 @@ export function Setup({
   const readyPacks = catalog.packs.filter(
     (pack) => pack.preparation?.status === "ready",
   );
-  const selectedPackId = readyPacks.some((pack) => pack.id === packId)
-    ? packId
-    : readyPacks[0]?.id || "";
-  const selectedExperimentPack = readyPacks.find(
-    (pack) => pack.id === selectedPackId,
-  );
+  const { collection: selectedPackId, ...onboardingPacks } = assignments;
+  const selectedExperimentPack = readyPacks.find((pack) => pack.id === selectedPackId);
   const experimentPack = catalog.packs.find(
     (pack) => pack.id === openExperiment?.pack_id,
   );
@@ -453,16 +443,13 @@ export function Setup({
 
   function copyExperiment(experiment: Experiment) {
     setExperimentName(`${experiment.name} · next`);
-    setPackId(experiment.pack_id);
+    setAssignments({ ...experiment.onboarding_packs, collection: experiment.pack_id });
     setInstructions(experiment.instructions);
-    setScale({ ...experiment.scale });
-    setOrder(experiment.order);
-    setInputOrder(experiment.input_order ?? "random");
     setMaxPlays(experiment.max_plays);
     setNotice(
-      experiment.input_order
-        ? "Settings copied. Review them before opening the next experiment."
-        : "Settings copied. The new experiment will use random VAD input order instead of legacy counterbalancing. Review before opening.",
+      experiment.onboarding_packs
+        ? "Settings copied. Review the pack assignments before opening."
+        : "Collection pack, instructions, and listen limit copied. Choose the onboarding packs for this experiment.",
     );
     experimentForm.current?.scrollIntoView({
       behavior: "smooth",
@@ -494,7 +481,9 @@ export function Setup({
         delete next[pack.id];
         return next;
       });
-      if (packId === pack.id) setPackId("");
+      setAssignments((previous) => Object.fromEntries(
+        Object.entries(previous).filter(([, id]) => id !== pack.id),
+      ));
       setNotice(
         `${pack.name} was deleted. Audio files, reference scores, and model scores were kept.`,
       );
@@ -795,7 +784,6 @@ export function Setup({
                           non_speech: bypassPreparation,
                           notes,
                         });
-                  if (!pack.non_speech) setPackId(pack.id);
                   setCreatingPack(false);
                   setCsv("");
                   setNotice(
@@ -1118,6 +1106,7 @@ export function Setup({
             </div>
             <span className="status-tag ready">Open</span>
           </div>
+          <AssignedExperimentPacks experiment={openExperiment} packs={catalog.packs} />
           <Protocol experiment={openExperiment} />
           {unfinished && (
             <div className="notice unfinished-attempt" role="status">
@@ -1309,16 +1298,15 @@ export function Setup({
             <div>
               <h2 id="new-experiment-heading">Open an experiment</h2>
               <p>
-                Choose a prepared Audio Pack. These settings stay fixed once the
-                experiment opens.
+                Assign a pack to each stage. This version of the enriched participant flow runs through Sound Check.
               </p>
             </div>
           </div>
           {!readyPacks.length && (
             <p className="empty">
               {preparing
-                ? "Your Audio Pack is preparing. You can open an experiment when it is ready."
-                : "Create and prepare an Audio Pack above to get started."}
+                ? "Collection needs a ready speech pack. You can assign onboarding packs while preparation finishes."
+                : "Create and prepare a speech pack for Collection."}
             </p>
           )}
           <form
@@ -1333,10 +1321,11 @@ export function Setup({
                   {
                     name: experimentName.trim(),
                     pack_id: selectedPackId,
+                    onboarding_packs: onboardingPacks,
                     instructions,
-                    scale,
-                    order,
-                    input_order: inputOrder,
+                    scale: { minimum: 1, maximum: 5, step: 0.5 },
+                    order: "random",
+                    input_order: "random",
                     max_plays: maxPlays,
                   },
                 );
@@ -1348,37 +1337,25 @@ export function Setup({
             }}
           >
             <fieldset
-              disabled={!!busy || !readyPacks.length}
+              disabled={!!busy}
               className="plain-fieldset"
             >
-              <div className="fields two">
-                <Field label="Experiment name">
-                  <input
-                    required
-                    maxLength={100}
-                    value={experimentName}
-                    onChange={(event) => setExperimentName(event.target.value)}
-                  />
-                </Field>
-                <Field label="Audio Pack">
-                  <select
-                    required
-                    value={selectedPackId}
-                    onChange={(event) => setPackId(event.target.value)}
-                  >
-                    <option value="">Select a ready pack</option>
-                    {readyPacks.map((pack) => (
-                      <option key={pack.id} value={pack.id}>
-                        {pack.name} · {pack.items.length}{" "}
-                        {pack.items.length === 1 ? "clip" : "clips"}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
+              <Field label="Experiment name">
+                <input
+                  required
+                  maxLength={100}
+                  value={experimentName}
+                  onChange={(event) => setExperimentName(event.target.value)}
+                />
+              </Field>
+              <ExperimentPackFields
+                packs={catalog.packs}
+                assignments={assignments}
+                onChange={(role, id) => setAssignments((previous) => ({ ...previous, [role]: id }))}
+              />
               {selectedExperimentPack && (
                 <p>
-                  Selected pack:{" "}
+                  Selected collection pack:{" "}
                   <EditableName
                     key={selectedExperimentPack.id}
                     value={selectedExperimentPack.name}
@@ -1391,11 +1368,7 @@ export function Setup({
                 </p>
               )}
               <p className="protocol-preview">
-                {scale.minimum}–{scale.maximum} ratings ·{" "}
-                {order === "random" ? "Random clip order" : "Pack order"} ·{" "}
-                {inputOrder === "random"
-                  ? "Random VAD input order"
-                  : "Valence → Arousal → Dominance"} ·{" "}
+                1–5 ratings in half-points · Random clip and VAD order ·{" "}
                 {maxPlays === 1
                   ? "One listen per clip"
                   : `${maxPlays} listens per clip`}
@@ -1410,37 +1383,6 @@ export function Setup({
                     onChange={(event) => setInstructions(event.target.value)}
                   />
                 </Field>
-                <fieldset>
-                  <legend>Rating scale</legend>
-                  <ScaleFields value={scale} onChange={setScale} />
-                </fieldset>
-                <div className="fields two protocol-orders">
-                  <Field label="Clip order">
-                    <select
-                      value={order}
-                      onChange={(event) =>
-                        setOrder(event.target.value as "random" | "fixed")
-                      }
-                    >
-                      <option value="random">Random per participant</option>
-                      <option value="fixed">Pack order</option>
-                    </select>
-                  </Field>
-                  <Field
-                    label="VAD input order"
-                    hint="Assigned once per participant and kept for every clip."
-                  >
-                    <select
-                      value={inputOrder}
-                      onChange={(event) =>
-                        setInputOrder(event.target.value as "random" | "fixed")
-                      }
-                    >
-                      <option value="fixed">Valence → Arousal → Dominance</option>
-                      <option value="random">Random per participant</option>
-                    </select>
-                  </Field>
-                </div>
                 <div className="fields two">
                   <Field label="Listens per clip">
                     <input
@@ -1456,7 +1398,7 @@ export function Setup({
                   </Field>
                 </div>
               </details>
-              <button disabled={!selectedPackId || !experimentName.trim()}>
+              <button disabled={!experimentName.trim()}>
                 {busy === "experiment" ? "Opening…" : "Open experiment"}
               </button>
             </fieldset>
@@ -1516,6 +1458,7 @@ export function Setup({
                       )} · {pack?.items.length ?? 0}{" "}
                       {pack?.items.length === 1 ? "clip" : "clips"}
                     </p>
+                    <AssignedExperimentPacks experiment={experiment} packs={catalog.packs} />
                     <Protocol experiment={experiment} />
                     <div className="form-actions">
                       <button

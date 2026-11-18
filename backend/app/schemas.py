@@ -53,9 +53,20 @@ class PackImport(Input):
     notes: str = ""
 
 
+class OnboardingPacks(Input):
+    sound_check: str
+    speech_check: str
+    valence_1d: str
+    arousal_1d: str
+    dominance_1d: str
+    examples: str
+    calibration_3d: str
+
+
 class ExperimentInput(Input):
     name: str = Field(min_length=1, max_length=100)
     pack_id: str
+    onboarding_packs: OnboardingPacks | None = None
     instructions: str = "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue."
     scale: Scale = Field(default_factory=Scale)
     order: Literal["random", "fixed"] = "random"
