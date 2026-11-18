@@ -164,7 +164,7 @@ export function ParticipantOnboarding({
             <p role="status" className="notice">
               {onboarding.last_correct
                 ? "Correct. Listen to the next clip."
-                : "That answer was incorrect. Try this new clip."}
+                : "Incorrect"}
             </p>
           )}
           <section className="playback" aria-label="Sound Check clip">
