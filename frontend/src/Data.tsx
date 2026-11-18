@@ -379,6 +379,34 @@ export function Data({
               {analysis.experiment.status === "open" ? "Open" : "Closed"}
             </span>
           </div>
+          {participants.length > 0 && (
+            <details className="participant-details" key={experimentId}>
+              <summary>Participants ({participants.length})</summary>
+              <div className="table-wrap">
+                <table aria-label="Participant demographics">
+                  <thead>
+                    <tr>
+                      <th scope="col">Participant</th>
+                      <th scope="col">Age (years)</th>
+                      <th scope="col">Sex</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {participants.map(({ rater, label }) => {
+                      const session = analysis.sessions[rater];
+                      return (
+                        <tr key={rater}>
+                          <th scope="row">{participantName(rater, label)}</th>
+                          <td>{session?.age ?? "Not recorded"}</td>
+                          <td>{session?.sex ?? "Not recorded"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
           <div className="data-layout">
             <aside className="audio-library" aria-label="Audio recordings">
               <div className="section-heading">

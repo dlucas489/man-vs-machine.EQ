@@ -613,6 +613,13 @@ button.name-save {
   margin: 0;
   min-width: 0;
 }
+.participant-details {
+  margin: 0 0 1.25rem;
+}
+.participant-details .table-wrap {
+  max-width: 32rem;
+  margin: 0;
+}
 .clip-heading > div {
   min-width: 0;
 }
@@ -736,11 +743,17 @@ button.name-save {
   align-items: start;
 }
 .launch-form {
-  max-width: 650px;
+  max-width: 770px;
   padding-top: 0.5rem;
+}
+.launch-form .field:first-child {
+  flex: 2;
 }
 .launch-form button {
   min-width: 150px;
+}
+.launch-name-note {
+  margin-top: 0.4rem;
 }
 .secondary-details {
   max-width: 780px;
