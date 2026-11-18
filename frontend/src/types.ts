@@ -23,12 +23,13 @@ export type Pack = {
   items: PackItem[];
   preparation: Preparation;
 };
+type ReferenceScore = { raw: VAD; normalized: VAD };
 export type Clip = {
   id: string;
   name?: string;
   source_id: string;
   duration: number;
-  reference: { raw: VAD; normalized: VAD };
+  reference: ReferenceScore & { annotators?: Record<string, ReferenceScore> };
 };
 export type PackDetail = Pack & { clips: Clip[] };
 export type Experiment = {

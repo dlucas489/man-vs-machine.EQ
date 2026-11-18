@@ -23,6 +23,7 @@ const models = [
   ["wavlm", "Odyssey"],
   ["whisper", "Whisper"],
 ] as const;
+const annotatorColors = ["#176e69", "#963b58", "#775219"];
 
 function modelKey(label: string) {
   const name = label.toLowerCase();
@@ -206,14 +207,33 @@ export function Data({
     analysis?.rows.filter((row) => row.clip_id === selectedClip?.id) || [];
   const modelRows = clipRows.filter((row) => row.kind === "model");
   const participantRows = clipRows.filter((row) => row.kind === "participant");
-  const allSeries: (ChartSeries & { detail?: string })[] = [
+  const annotators = [...new Set(
+    clips.flatMap((clip) => Object.keys(clip.reference.annotators ?? {})),
+  )].sort();
+  const reference = selectedClip?.reference;
+  const referenceSeries: (ChartSeries & { raw?: VAD })[] = [
     {
       key: "reference",
       kind: "reference",
-      label: "Ground Truth",
+      label: annotators.length ? "Annotator mean" : "Ground Truth",
       color: "#34443e",
-      values: selectedClip?.reference.normalized || null,
+      values: reference?.normalized ?? null,
+      raw: reference?.raw,
     },
+    ...annotators.map((annotator, index) => {
+      const rating = reference?.annotators?.[annotator];
+      return {
+        key: `annotator-${annotator}`,
+        kind: "reference" as const,
+        label: `Annotator ${annotator}`,
+        color: annotatorColors[index % annotatorColors.length],
+        values: rating?.normalized ?? null,
+        raw: rating?.raw,
+      };
+    }),
+  ];
+  const allSeries: (ChartSeries & { detail?: string })[] = [
+    ...referenceSeries,
     {
       key: "model-mean",
       kind: "model",
@@ -554,7 +574,7 @@ export function Data({
                 )}
                 <details className="individual-scores">
                   <summary>
-                    Individual scores and original values ({clipRows.length})
+                    Scores and original values ({referenceSeries.length + clipRows.length})
                   </summary>
                   <div className="table-wrap">
                     <table>
@@ -568,22 +588,22 @@ export function Data({
                         </tr>
                       </thead>
                       <tbody>
-                        <tr>
-                          <th scope="row">Ground truth</th>
-                          {dimensions.map((dimension) => (
-                            <ScoreCell
-                              key={dimension}
-                              value={selectedClip.reference.normalized[dimension]}
-                            />
-                          ))}
-                          <td>
-                            {dimensions
-                              .map((dimension) =>
-                                score(selectedClip.reference.raw[dimension]),
-                              )
-                              .join(" / ")}
-                          </td>
-                        </tr>
+                        {referenceSeries.map(({ key, label, raw, values }) => (
+                          <tr key={key}>
+                            <th scope="row">{label}</th>
+                            {dimensions.map((dimension) => (
+                              <ScoreCell
+                                key={dimension}
+                                value={values?.[dimension]}
+                              />
+                            ))}
+                            <td>
+                              {dimensions
+                                .map((dimension) => score(raw?.[dimension]))
+                                .join(" / ")}
+                            </td>
+                          </tr>
+                        ))}
                         {clipRows.map((row) => (
                           <tr key={row.record_id}>
                             <th scope="row">
