@@ -1,0 +1,2 @@
+record_type,id [str],rater_id,status,V,A,D,raw_V,raw_A,raw_D,channels [int],duration [float],file [str],sample_rate [int],sha256 [str]
+clips,clip-audio-check-trial-05,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,1,2.0,audio/beeps-and-nonbeeps/trial_05.wav,48000,643ed05783b9ac3aba4ced9de4af2d9dd5ea0742e460ee1b670e5ef0f2461f05

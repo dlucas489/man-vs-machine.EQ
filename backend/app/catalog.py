@@ -3,7 +3,6 @@
 import csv
 import hashlib
 import io
-import json
 import shutil
 import tarfile
 import tempfile
@@ -15,7 +14,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import httpx
 import soundfile as sf
 
-from .config import DATA, ROOT, RUNTIME
+from .config import DATA, RUNTIME
 from .schemas import PackImport, PackSource, normalize
 from .storage import identifier, store, timestamp
 
@@ -84,22 +83,6 @@ def rename_pack(pack_id, name):
 
 
 def import_pack(request: PackImport):
-    if request.bundled_beeps:
-        if not request.non_speech:
-            raise ValueError("Choose Non-Speech Audio to use the bundled beeps")
-        folder = ROOT / "data" / "audio" / "beeps-and-nonbeeps"
-        with (folder / "answer-key.json").open(encoding="utf-8") as source:
-            trials = json.load(source)["trials"]
-        index = io.StringIO()
-        writer = csv.writer(index)
-        writer.writerow(("clip_id", "path", "contains_beep"))
-        writer.writerows((trial["file"], trial["file"], trial["contains_beep"]) for trial in trials)
-        request = request.model_copy(update={
-            "dataset": "Beeps and Nonbeeps",
-            "source_root": str(folder),
-            "archive_url": "",
-            "csv": index.getvalue(),
-        })
     if not request.source_root.strip() and not request.archive_url.strip():
         raise ValueError("Supply an audio folder, base URL, or archive URL")
     rows = list(csv.DictReader(io.StringIO(request.csv.lstrip("\ufeff"))))
@@ -275,7 +258,7 @@ def select_pack(request):
                 raise ValueError("Choose clips that belong to the selected source Audio Pack")
             items.extend(matches)
         if not request.non_speech and any(not item.get("reference_id") for item in items):
-            raise ValueError("Choose Non-Speech Audio to include clips without VAD references")
+            raise ValueError("Choose Bypass Preparation to include clips without VAD references")
 
         pack = {
             "id": identifier("pack"),

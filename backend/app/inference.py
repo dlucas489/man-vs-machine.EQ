@@ -101,7 +101,7 @@ def model_status():
 
 def start_run(request, reuse_existing=False):
     if store.get("packs", request.pack_id).get("non_speech"):
-        raise ValueError("Non-speech Audio Packs skip model preparation")
+        raise ValueError("Model preparation is bypassed for this Audio Pack")
     if not model_status()["installed"]:
         raise ValueError(
             "Model installation is incomplete. Run npm run install, then restart the app."

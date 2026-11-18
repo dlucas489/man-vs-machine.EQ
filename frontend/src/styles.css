@@ -71,13 +71,13 @@ button.secondary {
   background: white;
   border-color: #aebfb3;
 }
-button.secondary.non-speech-toggle[aria-pressed="true"] {
-  color: white;
-  background: var(--accent);
-}
 button.secondary:hover:not(:disabled) {
   color: var(--accent);
   background: #edf3ef;
+}
+button.secondary.bypass-preparation-toggle[aria-pressed="true"] {
+  color: white;
+  background: var(--accent);
 }
 button.danger {
   background: #8b3329;

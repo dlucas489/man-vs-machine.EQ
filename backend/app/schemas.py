@@ -47,9 +47,8 @@ class PackImport(Input):
     dataset: str = Field(min_length=1, max_length=200)
     source_root: str = ""
     archive_url: str = ""
-    csv: str = ""
+    csv: str = Field(min_length=1)
     non_speech: bool = False
-    bundled_beeps: bool = False
     reference_scale: Scale = Field(default_factory=Scale)
     notes: str = ""
 
