@@ -36,7 +36,9 @@ After Speech Check, one screen confirms the equipment checks and explains the ta
 
 Valence, arousal, and dominance each have a separate lesson. The participant reads the definition and can listen to both worked examples, with their reference scores visible. The higher-scoring example appears first. Once the participant has listened to every example in the lesson, they rate an unheard practice clip. One rating within ±1 point of the human annotator mean rounded to the nearest half-point passes the dimension, including either boundary. The feedback reads **Correct.** or **Try Again** and highlights the reference on the scale.
 
-A miss draws a fresh practice clip from that dimension. If the assigned practice clips run out, **Restart** begins the same dimension again and preserves the completed stages. Practice responses stay out of the study ratings. Passing dominance reaches the SER Examples checkpoint, where the current preview ends.
+A miss draws a fresh practice clip from that dimension. If the assigned practice clips run out, **Restart** begins the same dimension again and preserves the completed stages. Practice responses stay out of the study ratings.
+
+After dominance practice, participants listen to the **SER Examples** in the order saved when the experiment opened. Each screen shows one clip with the human reference scores for valence, arousal, and dominance marked on the three SAM scales. Participants can replay the clip or continue after one complete listen. They enter no ratings during this stage. The preview ends at the **Combined 3D Calibration** checkpoint after the last example.
 
 Previously saved single-pack experiments use their saved settings and start at the first collection clip.
 

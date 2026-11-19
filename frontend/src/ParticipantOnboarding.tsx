@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
-import { DimensionCalibration, SamIntroduction } from "./DimensionCalibration";
-import type { OnboardingView, SessionView } from "./types";
+import { DimensionCalibration, ManikinScale, SamIntroduction } from "./DimensionCalibration";
+import { dimensions, type OnboardingView, type SessionView } from "./types";
 
 type Action = "begin" | "play" | "ended" | "answer" | "continue" | "restart";
 const checkTitles: Record<OnboardingView["stage"], string> = {
@@ -19,7 +19,8 @@ const checkTitles: Record<OnboardingView["stage"], string> = {
   "1d_practice": "practice",
   "1d_feedback": "Practice feedback",
   "1d_exhausted": "practice",
-  examples: "Calibration practice complete",
+  examples: "Worked examples",
+  calibration_3d: "Examples complete",
 };
 const audioLabels = { tone: "Tone", silence: "Silence", speech: "Speech" };
 type AudioType = keyof typeof audioLabels;
@@ -37,7 +38,7 @@ export function ParticipantOnboarding({
   onInterrupt: (reason: string) => Promise<void>;
   onReturn: () => Promise<void>;
 }) {
-  const { stage, trial } = onboarding;
+  const { stage, trial, example } = onboarding;
   const [busy, setBusy] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [answer, setAnswer] = useState<AudioType | null>(null);
@@ -138,7 +139,7 @@ export function ParticipantOnboarding({
     }
   }
 
-  const checkpoint = stage === "examples";
+  const checkpoint = stage === "calibration_3d";
   const checkingSpeech = stage === "speech_trials";
   const checking = stage === "sound_check" || checkingSpeech;
   const checkGoal = checkingSpeech ? 3 : 5;
@@ -150,6 +151,12 @@ export function ParticipantOnboarding({
   const feedback = onboarding.feedback;
   if (stage === "1d_feedback" && feedback) title = feedback.passed ? "Correct." : "Try Again";
   const listening = trial?.playback === "playing" || onboarding.demonstrations?.some((demo) => demo.playback === "playing");
+  const canReplay = stage === "examples" && trial?.playback === "ended";
+  const playLabels = {
+    ready: "Listen to clip",
+    playing: "Listening…",
+    ended: canReplay ? "Replay clip" : "Listening complete",
+  };
   const player = trial && (
     <section className="playback" aria-label={`${title} clip`}>
       <audio
@@ -172,22 +179,26 @@ export function ParticipantOnboarding({
       <button
         type="button"
         className="listen-button"
-        disabled={busy || trial.playback !== "ready"}
+        disabled={busy || (trial.playback !== "ready" && !canReplay)}
         onClick={() => void act("play")}
       >
-        {listening
-          ? "Listening…"
-          : trial.playback === "ended" ? "Listening complete" : "Listen to clip"}
+        {playLabels[trial.playback]}
       </button>
     </section>
   );
   return (
     <main className={checkpoint ? "participant completion" : "participant"}>
       <div className="trial-heading">
-        <h1 ref={heading} tabIndex={-1} data-result={feedback && (feedback.passed ? "pass" : "miss")}>
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          aria-describedby={example && "example-progress"}
+          data-result={feedback && (feedback.passed ? "pass" : "miss")}
+        >
           {title}
         </h1>
         {checking && <span>{onboarding.correct} of {checkGoal} correct</span>}
+        {example && <span id="example-progress">Example {example.number} of {example.total}</span>}
       </div>
 
       {stage === "welcome" && (
@@ -323,9 +334,19 @@ export function ParticipantOnboarding({
           onInterrupt={onInterrupt}
         />
       )}
+      {stage === "examples" && example && trial && (
+        <>
+          <p>Listen to the clip and review the human reference scores for the speaker’s voice.</p>
+          {player}
+          {dimensions.map((item) => (
+            <ManikinScale key={item} dimension={item} reference={example.reference_scores[item]} />
+          ))}
+          <button disabled={busy || trial.playback !== "ended"} onClick={() => void act("continue")}>Continue</button>
+        </>
+      )}
       {checkpoint && (
         <>
-          <p>You’ve practiced valence, arousal, and dominance. This preview ends here, before the SER Examples.</p>
+          <p>You’ve finished the worked examples. This preview ends before combined calibration.</p>
           <button disabled={busy} onClick={() => void finish()}>Finish preview and return to Setup</button>
         </>
       )}

@@ -153,7 +153,8 @@ def update_playback(state, request, records):
         if request.demo_index is not None or "trial" not in state:
             raise ValueError("This audio is unavailable at the current step")
         trial = state["trial"]
-    can_play = trial["playback"] == "ready" or (demos is not None and trial["playback"] == "ended")
+    replayable = demos is not None or state["stage"] == "examples"
+    can_play = trial["playback"] == "ready" or (replayable and trial["playback"] == "ended")
     if action == "play" and can_play:
         trial.update(playback="playing", started_at=timestamp())
         if state["stage"] in ("sound_check", "speech_trials"):
@@ -190,6 +191,10 @@ def apply_action(state, request, experiment, records):
         state["stage"] = "sam_intro"
     elif action == "continue" and stage == "sam_intro":
         calibration.enter_lesson(state, "valence_1d", experiment, records)
+    elif action == "continue" and stage == "examples":
+        if state["trial"]["playback"] != "ended":
+            raise ValueError("Listen to the complete example before continuing")
+        calibration.show_example(state, state["example_number"], experiment, records)
     elif action == "restart" and stage == "sound_exhausted":
         state.clear()
         state.update(welcome(experiment["onboarding_items"]))
@@ -226,6 +231,11 @@ def participant_view(session):
     if state["stage"] == "1d_feedback":
         result["feedback"] = state["feedback"]
         result["reference_score"] = state["feedback"]["reference"]
+    if state["stage"] == "examples":
+        result["example"] = {
+            "number": state["example_number"], "total": state["example_total"],
+            "reference_scores": state["trial"]["reference_scores"],
+        }
     if "trial" in state:
         trial = state["trial"]
         result["trial"] = {

@@ -471,6 +471,53 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(state["stage"], "1d_practice")
         self.assertNotIn("reference_score", state)
 
+    def test_ser_examples_follow_saved_order_and_require_listening(self):
+        with TestClient(main.app) as client:
+            session_id, state = self.start_dimension_session()
+            url = f"/api/sessions/{session_id}"
+            # A later edit to the live pack must not change an open experiment's examples.
+            pack = self.store.get("packs", "pack-1")
+            pack["items"].reverse()
+            self.store.save("packs", pack)
+            for score in (3.5, 1, 5):
+                for index in range(len(state["demonstrations"])):
+                    state = self.listen_to_check(session_id, state, demo_index=index)
+                state = self.onboarding_action(session_id, state, "continue")
+                state = self.listen_to_check(session_id, state)
+                state = self.onboarding_action(session_id, state, "answer", score=score)
+                state = self.onboarding_action(session_id, state, "continue")
+
+            targets = [dict.fromkeys(studies.DIMENSIONS, 4.5), {"valence": 3.5, "arousal": 1, "dominance": 5}]
+            for number, expected in enumerate(targets, start=1):
+                self.assertEqual(state["stage"], "examples")
+                self.assertEqual(state["example"], {"number": number, "total": 2, "reference_scores": expected})
+                audio_url = state["trial"]["audio_url"]
+                self.assertEqual(client.get(audio_url).content, f"audio-{number}".encode())
+                with self.assertRaises(ValueError):
+                    self.onboarding_action(session_id, state, "continue")
+                state = self.listen_to_check(session_id, state)
+                with self.assertRaises(ValueError):
+                    self.onboarding_action(session_id, state, "answer", score=4)
+                if number == 1:
+                    # Replaying the current example leaves its position and scores intact.
+                    replayed = self.listen_to_check(session_id, state)
+                    self.assertEqual(replayed["example"], state["example"])
+                    self.assertEqual(replayed["trial"]["audio_url"], audio_url)
+                    state = replayed
+                previous = state
+                state = self.onboarding_action(session_id, previous, "continue")
+                self.assertEqual(self.onboarding_action(session_id, previous, "continue"), state)
+                self.assertEqual(client.get(audio_url).status_code, 404)
+
+            self.assertEqual(state["stage"], "calibration_3d")
+            self.assertNotIn("example", state)
+            self.assertNotIn("trial", state)
+            self.assertIsNone(client.get(url).json()["clip"])
+            self.assertEqual(client.post(url + "/ratings", json={
+                "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 4),
+            }).status_code, 400)
+            self.assertEqual(self.store.list("participants"), [])
+
     def test_1d_misses_use_unheard_practice_then_restart_current_dimension(self):
         session_id, state = self.start_dimension_session()
 

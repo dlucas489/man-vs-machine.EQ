@@ -88,11 +88,17 @@ export type OnboardingView = {
     | "1d_practice"
     | "1d_feedback"
     | "1d_exhausted"
-    | "examples";
+    | "examples"
+    | "calibration_3d";
   version: number;
   correct: number;
   preview_url?: string;
   dimension?: Dimension;
+  example?: {
+    number: number;
+    total: number;
+    reference_scores: VAD;
+  };
   demonstrations?: {
     label: "high" | "low" | "example";
     reference_score: number;

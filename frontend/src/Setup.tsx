@@ -1298,7 +1298,7 @@ export function Setup({
             <div>
               <h2 id="new-experiment-heading">Open an experiment</h2>
               <p>
-                Assign a pack to each stage. The participant flow currently ends after Dominance 1D calibration.
+                Assign a pack to each stage. The participant flow currently ends after SER Examples.
               </p>
             </div>
           </div>

@@ -68,7 +68,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .calibration-tick[data-reference] {
+  .calibration-scale[data-feedback] .calibration-tick[data-reference] {
     animation: reference-emphasis 900ms ease-out;
   }
   @keyframes reference-emphasis {

@@ -18,7 +18,7 @@ const dimensionInfo = {
   },
 };
 
-function ManikinScale({
+export function ManikinScale({
   dimension, selected, reference, passed, onSelect, disabled,
 }: {
   dimension: Dimension;
@@ -30,7 +30,7 @@ function ManikinScale({
 }) {
   const { name, low, high } = dimensionInfo[dimension];
   return (
-    <fieldset className="rating-scale calibration-scale" disabled={disabled}>
+    <fieldset className="rating-scale calibration-scale" disabled={disabled} data-feedback={passed !== undefined || undefined}>
       <legend>{name}</legend>
       <div className="calibration-figures" aria-hidden="true">
         {[1, 2, 3, 4, 5].map((level) => (

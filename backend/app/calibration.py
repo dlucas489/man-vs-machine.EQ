@@ -1,4 +1,4 @@
-"""One-dimensional practice against the experiment's selected human references."""
+"""Calibration practice and worked examples using the selected human references."""
 
 import math
 import random
@@ -12,22 +12,28 @@ NEXT_STAGE = {
 }
 
 
-def make_trial(item, dimension, records):
-    reference = records[("reference", item["reference_id"])]
-    normalized = reference["normalized"][dimension]
+def sam_score(normalized):
     # All corpus scales have a normalized human aggregate. Project to the SAM
     # controls, then round ties upward to the nearest selectable half-point.
-    target = math.floor(2 * (1 + 4 * normalized) + 0.5) / 2
-    return {
-        "id": identifier("trial"), "clip_id": item["clip_id"],
-        "playback": "ready", "reference_score": target,
-    }
+    return math.floor(2 * (1 + 4 * normalized) + 0.5) / 2
+
+
+def make_trial(item, records, dimension=None):
+    normalized = records[("reference", item["reference_id"])]["normalized"]
+    trial = {"id": identifier("trial"), "clip_id": item["clip_id"], "playback": "ready"}
+    if dimension is not None:
+        trial["reference_score"] = sam_score(normalized[dimension])
+    else:
+        trial["reference_scores"] = {
+            name: sam_score(normalized[name]) for name in ("valence", "arousal", "dominance")
+        }
+    return trial
 
 
 def next_practice(state, items, records):
     if state["remaining_practice"]:
         item = items[state["remaining_practice"].pop()]
-        state.update(stage="1d_practice", trial=make_trial(item, state["dimension"], records))
+        state.update(stage="1d_practice", trial=make_trial(item, records, state["dimension"]))
     else:
         state["stage"] = "1d_exhausted"
 
@@ -46,7 +52,7 @@ def enter_lesson(state, role, experiment, records):
             continue
         seen.add(recording)
         if item["purpose"] == "demo":
-            demonstrations.append(make_trial(item, dimension, records))
+            demonstrations.append(make_trial(item, records, dimension))
         else:
             practice.append(index)
 
@@ -62,6 +68,16 @@ def enter_lesson(state, role, experiment, records):
     state.pop("last_correct", None)
     state.update(stage=role, dimension=dimension, demonstrations=demonstrations,
                  remaining_practice=practice, correct=0)
+
+
+def show_example(state, index, experiment, records):
+    items = experiment["onboarding_items"]["examples"]
+    if index == len(items):
+        state["stage"] = "calibration_3d"
+        del state["trial"], state["example_number"], state["example_total"]
+        return
+    state.update(stage="examples", trial=make_trial(items[index], records), correct=0,
+                 example_number=index + 1, example_total=len(items))
 
 
 def step(state, request, experiment, records):
@@ -88,8 +104,8 @@ def step(state, request, experiment, records):
         if feedback["passed"]:
             following = NEXT_STAGE[role]
             if following == "examples":
-                state["stage"] = following
                 del state["remaining_practice"], state["dimension"]
+                show_example(state, 0, experiment, records)
             else:
                 enter_lesson(state, following, experiment, records)
         else:
