@@ -97,7 +97,11 @@ class StudyTests(unittest.TestCase):
             items.append({"clip_id": clip_id, "contains_beep": index < 5})
         speech = records[("packs", "pack-1")]["items"]
         third = {**speech[0], "clip_id": "clip-3", "reference_id": "ref-3"}
-        records[("clips", "clip-3")] = {**records[("clips", "clip-1")], "id": "clip-3"}
+        (self.store.data / "audio/files/3.wav").write_bytes(b"audio-3")
+        records[("clips", "clip-3")] = {
+            **records[("clips", "clip-1")], "id": "clip-3", "file": "audio/files/3.wav",
+            "sha256": hashlib.sha256(b"audio-3").hexdigest(),
+        }
         records[("reference", "ref-3")] = {
             **records[("reference", "ref-1")], "id": "ref-3", "clip_id": "clip-3",
         }
@@ -340,11 +344,6 @@ class StudyTests(unittest.TestCase):
     def start_dimension_session(self, *, single_demo=False):
         selections = self.onboarding_packs()
         records = self.store.records()
-        third_path = self.store.data / "audio/files/3.wav"
-        third_path.write_bytes(b"audio-3")
-        records["clips", "clip-3"].update(
-            file="audio/files/3.wav", sha256=hashlib.sha256(b"audio-3").hexdigest(),
-        )
         # A duplicate of the demo under a different ID must stay out of practice.
         records["clips", "demo-copy"] = {**records["clips", "clip-1"], "id": "demo-copy"}
         records["reference", "ref-copy"] = {
@@ -456,7 +455,9 @@ class StudyTests(unittest.TestCase):
                     })
                     self.assertEqual(self.onboarding_action(session_id, practice, "answer", score=score), feedback)
                     state = self.onboarding_action(session_id, feedback, "continue")
-            self.assertEqual(state["stage"], "examples")
+            self.assertEqual(state["stage"], "examples_intro")
+            self.assertNotIn("trial", state)
+            self.assertNotIn("example", state)
             self.assertIsNone(client.get(url).json()["clip"])
             self.assertEqual(client.post(url + "/ratings", json={
                 "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 3),
@@ -471,7 +472,18 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(state["stage"], "1d_practice")
         self.assertNotIn("reference_score", state)
 
-    def test_ser_examples_follow_saved_order_and_require_listening(self):
+    def finish_single_dimension_practice(self, session_id, state):
+        for score in (3.5, 1, 5):
+            for index in range(len(state["demonstrations"])):
+                state = self.listen_to_check(session_id, state, demo_index=index)
+            state = self.onboarding_action(session_id, state, "continue")
+            state = self.listen_to_check(session_id, state)
+            state = self.onboarding_action(session_id, state, "answer", score=score)
+            state = self.onboarding_action(session_id, state, "continue")
+        self.assertEqual(state["stage"], "examples_intro")
+        return state
+
+    def test_full_examples_follow_saved_order_and_require_listening(self):
         with TestClient(main.app) as client:
             session_id, state = self.start_dimension_session()
             url = f"/api/sessions/{session_id}"
@@ -479,13 +491,12 @@ class StudyTests(unittest.TestCase):
             pack = self.store.get("packs", "pack-1")
             pack["items"].reverse()
             self.store.save("packs", pack)
-            for score in (3.5, 1, 5):
-                for index in range(len(state["demonstrations"])):
-                    state = self.listen_to_check(session_id, state, demo_index=index)
-                state = self.onboarding_action(session_id, state, "continue")
-                state = self.listen_to_check(session_id, state)
-                state = self.onboarding_action(session_id, state, "answer", score=score)
-                state = self.onboarding_action(session_id, state, "continue")
+            intro = self.finish_single_dimension_practice(session_id, state)
+            self.assertNotIn("trial", intro)
+            with self.assertRaises(ValueError):
+                self.onboarding_action(session_id, intro, "play")
+            state = self.onboarding_action(session_id, intro, "continue")
+            self.assertEqual(self.onboarding_action(session_id, intro, "continue"), state)
 
             targets = [dict.fromkeys(studies.DIMENSIONS, 4.5), {"valence": 3.5, "arousal": 1, "dominance": 5}]
             for number, expected in enumerate(targets, start=1):
@@ -515,6 +526,102 @@ class StudyTests(unittest.TestCase):
             self.assertIsNone(client.get(url).json()["clip"])
             self.assertEqual(client.post(url + "/ratings", json={
                 "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 4),
+            }).status_code, 400)
+            self.assertEqual(self.store.list("participants"), [])
+
+    def start_combined_calibration(self):
+        session_id, state = self.start_dimension_session()
+        intro = self.finish_single_dimension_practice(session_id, state)
+        state = self.onboarding_action(session_id, intro, "continue")
+        for _ in range(state["example"]["total"]):
+            state = self.listen_to_check(session_id, state)
+            state = self.onboarding_action(session_id, state, "continue")
+        self.assertEqual(state["stage"], "calibration_3d")
+        return session_id, self.onboarding_action(session_id, state, "begin")
+
+    def test_impossible_three_clip_gate_is_reported_before_participant_starts(self):
+        selections = self.onboarding_packs()
+        records = self.store.records()
+        # Two catalog names for one recording can occur in older handcrafted packs.
+        records["clips", "clip-3"] = {**records["clips", "clip-1"], "id": "clip-3"}
+        self.store.persist(records)
+        experiment = self.open(onboarding_packs=selections)
+        with self.assertRaisesRegex(ValueError, "three distinct recordings"):
+            self.start(experiment)
+        self.assertEqual(self.store.list("sessions"), [])
+
+    def test_combined_calibration_requires_three_numeric_sam_ratings_after_listening(self):
+        with TestClient(main.app) as client:
+            session_id, state = self.start_combined_calibration()
+            url = f"/api/sessions/{session_id}"
+            scores = dict.fromkeys(studies.DIMENSIONS, 3)
+            with self.assertRaises(ValueError):
+                self.onboarding_action(session_id, state, "answer", scores=scores)
+            state = self.listen_to_check(session_id, state)
+            invalid = [{"valence": 3, "arousal": 3}, {**scores, "extra": 2}]
+            invalid.extend({**scores, "dominance": v} for v in (True, "3", None, 0.5, 5.5, 3.25))
+            for bad_scores in invalid:
+                with self.subTest(scores=bad_scores):
+                    response = client.post(url + "/onboarding", json={
+                        "action": "answer", "version": state["version"], "scores": bad_scores,
+                    })
+                    self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(client.get(url).json()["onboarding"], state)
+            self.assertEqual(state["correct"], 0)
+            self.assertNotIn("reference", json.dumps(state))
+            studies.initialize()
+            self.assertEqual(self.store.list("sessions"), [])
+            self.assertEqual(self.store.list("participants"), [])
+
+    def test_combined_calibration_counts_distinct_passes_and_retries_unpassed_clips(self):
+        with TestClient(main.app) as client:
+            session_id, state = self.start_combined_calibration()
+            url = f"/api/sessions/{session_id}"
+            expected = {
+                b"low": (1.5, 1.5, 1.5), b"audio-1": (4.5, 4.5, 4.5),
+                b"audio-2": (3.5, 1, 5), b"audio-3": (3.5, 1, 5),
+            }
+            seen, passed = set(), set()
+            for attempt, in_range in enumerate((2, 1, 3, 0, 2)):
+                if attempt == 4:
+                    self.assertEqual(seen, set(expected))
+                    self.assertEqual(state["stage"], "3d_exhausted")
+                    state = self.onboarding_action(session_id, state, "restart")
+                    self.assertEqual((state["stage"], state["correct"]), ("calibration_3d", 2))
+                    state = self.onboarding_action(session_id, state, "begin")
+                self.assertEqual(state["stage"], "3d_practice")
+                self.assertNotIn("reference", json.dumps(state))
+                self.assertNotIn("combined_feedback", state)
+                audio_url = state["trial"]["audio_url"]
+                audio = client.get(audio_url).content
+                if attempt < 4:
+                    self.assertNotIn(audio, seen)
+                self.assertNotIn(audio, passed)
+                seen.add(audio)
+                scores = {}
+                for index, (dimension, target) in enumerate(zip(studies.DIMENSIONS, expected[audio])):
+                    # Hit exactly the inclusive boundary, or miss it by a half-point.
+                    distance = 1 if index < in_range else 1.5
+                    scores[dimension] = target + distance if target <= 3 else target - distance
+                state = self.listen_to_check(session_id, state)
+                feedback = self.onboarding_action(session_id, state, "answer", scores=scores)
+                self.assertEqual(self.onboarding_action(session_id, state, "answer", scores=scores), feedback)
+                self.assertEqual(feedback["stage"], "3d_feedback")
+                marks = feedback["combined_feedback"]
+                self.assertEqual(marks["passed"], in_range >= 2)
+                if marks["passed"]:
+                    passed.add(audio)
+                self.assertEqual(feedback["correct"], len(passed))
+                for index, dimension in enumerate(studies.DIMENSIONS):
+                    mark = marks["dimensions"][dimension]
+                    self.assertEqual((mark["selected"], mark["reference"], mark["passed"]),
+                                     (scores[dimension], expected[audio][index], index < in_range))
+                self.assertEqual(client.get(audio_url).status_code, 404)
+                state = self.onboarding_action(session_id, feedback, "continue")
+            self.assertEqual(state["stage"], "collection_intro")
+            self.assertIsNone(client.get(url).json()["clip"])
+            self.assertEqual(client.post(url + "/ratings", json={
+                "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 3),
             }).status_code, 400)
             self.assertEqual(self.store.list("participants"), [])
 

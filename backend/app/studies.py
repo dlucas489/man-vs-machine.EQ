@@ -5,7 +5,7 @@ import random
 from datetime import datetime, timezone
 from itertools import permutations
 
-from . import onboarding
+from . import calibration, onboarding
 from .inference import selected_predictions
 from .schemas import normalize
 from .storage import identifier, store, timestamp
@@ -232,7 +232,13 @@ def create_session(request):
             "position": 0, "playback": {}, "completed_at": None,
         }
         if experiment.get("onboarding_packs"):
-            session["onboarding"] = onboarding.welcome(experiment["onboarding_items"])
+            pools = experiment["onboarding_items"]
+            if len(list(calibration.distinct_items(pools["calibration_3d"], records))) < 3:
+                raise ValueError(
+                    "This experiment needs three distinct recordings for combined calibration. "
+                    "Open a new experiment with a calibration pack that contains at least three."
+                )
+            session["onboarding"] = onboarding.welcome(pools)
         records[("sessions", session["id"])] = session
         store.persist(records)
         return session_view(session["id"], records)

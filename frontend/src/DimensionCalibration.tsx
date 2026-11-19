@@ -70,7 +70,7 @@ export function ManikinScale({
               {score}
               {score === reference && <span className="sr-only">, reference</span>}
               {result && <>
-                <span className="sr-only">, your rating</span>
+                <span className="sr-only">, your rating, {passed ? "within range" : "outside the range"}</span>
                 <span className="calibration-choice-mark" aria-hidden="true">{passed ? "✓" : "×"}</span>
               </>}
             </span>

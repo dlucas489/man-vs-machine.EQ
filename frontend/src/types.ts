@@ -1,6 +1,14 @@
 export const dimensions = ["valence", "arousal", "dominance"] as const;
 export type Dimension = (typeof dimensions)[number];
 export type VAD = Record<Dimension, number>;
+type CalibrationFeedback = {
+  selected: number;
+  reference: number;
+  lower: number;
+  upper: number;
+  passed: boolean;
+  margin: number;
+};
 export type Scale = { minimum: number; maximum: number; step: number };
 export type PackItem = {
   sha256?: string | null;
@@ -88,8 +96,13 @@ export type OnboardingView = {
     | "1d_practice"
     | "1d_feedback"
     | "1d_exhausted"
+    | "examples_intro"
     | "examples"
-    | "calibration_3d";
+    | "calibration_3d"
+    | "3d_practice"
+    | "3d_feedback"
+    | "3d_exhausted"
+    | "collection_intro";
   version: number;
   correct: number;
   preview_url?: string;
@@ -106,13 +119,10 @@ export type OnboardingView = {
     playback: "ready" | "playing" | "ended";
   }[];
   reference_score?: number;
-  feedback?: {
-    selected: number;
-    reference: number;
-    lower: number;
-    upper: number;
+  feedback?: CalibrationFeedback;
+  combined_feedback?: {
     passed: boolean;
-    margin: number;
+    dimensions: Record<Dimension, CalibrationFeedback>;
   };
   trial?: {
     audio_url: string;

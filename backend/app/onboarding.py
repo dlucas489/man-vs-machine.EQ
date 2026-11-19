@@ -2,9 +2,9 @@
 
 import random
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from . import calibration
 from .schemas import Input
@@ -14,24 +14,33 @@ from .storage import identifier, timestamp
 SAMPLE_TRIALS = ("02", "04", "05", "07", "10")
 
 
+def half_point(value: float) -> float:
+    if not (2 * value).is_integer():
+        raise ValueError("Choose a half-point on the 1–5 scale")
+    return value
+
+
+SamScore = Annotated[float, Field(strict=True, ge=1, le=5), AfterValidator(half_point)]
+
+
+class SamRatings(Input):
+    valence: SamScore
+    arousal: SamScore
+    dominance: SamScore
+
+
 class OnboardingAction(Input):
     action: Literal["begin", "play", "ended", "answer", "restart", "continue"]
     version: int = Field(ge=0, strict=True)
     demo_index: int | None = Field(default=None, strict=True, ge=0, le=1)
     contains_beep: bool | None = Field(default=None, strict=True)
     audio_type: Literal["tone", "silence", "speech"] | None = None
-    score: float | None = Field(default=None, strict=True, ge=1, le=5)
-
-    @field_validator("score")
-    @classmethod
-    def half_points(cls, value):
-        if value is not None and not (2 * value).is_integer():
-            raise ValueError("Choose a half-point on the 1–5 scale")
-        return value
+    score: SamScore | None = None
+    scores: SamRatings | None = None
 
     @model_validator(mode="after")
     def answer_requires_choice(self):
-        choices = sum(value is not None for value in (self.contains_beep, self.audio_type, self.score))
+        choices = sum(value is not None for value in (self.contains_beep, self.audio_type, self.score, self.scores))
         if choices != (1 if self.action == "answer" else 0):
             raise ValueError("Submit exactly one choice when answering a trial")
         if self.demo_index is not None and self.action not in ("play", "ended"):
@@ -183,6 +192,8 @@ def apply_action(state, request, experiment, records):
         update_playback(state, request, records)
     elif "dimension" in state:
         calibration.step(state, request, experiment, records)
+    elif stage in ("calibration_3d", "3d_practice", "3d_feedback", "3d_exhausted"):
+        calibration.combined_step(state, request, experiment, records)
     elif action == "begin" and stage == "welcome":
         begin_sound_check(state, experiment["onboarding_items"])
     elif action == "begin" and stage == "speech_check":
@@ -191,6 +202,8 @@ def apply_action(state, request, experiment, records):
         state["stage"] = "sam_intro"
     elif action == "continue" and stage == "sam_intro":
         calibration.enter_lesson(state, "valence_1d", experiment, records)
+    elif action == "continue" and stage == "examples_intro":
+        calibration.show_example(state, 0, experiment, records)
     elif action == "continue" and stage == "examples":
         if state["trial"]["playback"] != "ended":
             raise ValueError("Listen to the complete example before continuing")
@@ -231,6 +244,8 @@ def participant_view(session):
     if state["stage"] == "1d_feedback":
         result["feedback"] = state["feedback"]
         result["reference_score"] = state["feedback"]["reference"]
+    if state["stage"] == "3d_feedback":
+        result["combined_feedback"] = state["combined_feedback"]
     if state["stage"] == "examples":
         result["example"] = {
             "number": state["example_number"], "total": state["example_total"],

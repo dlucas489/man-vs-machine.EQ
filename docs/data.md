@@ -26,7 +26,7 @@ Creation also prepares audEERING, Odyssey, and Whisper scores for every clip. Ex
 
 ## Open an experiment
 
-New experiments use eight handcrafted Audio Packs in this order: Sound Check, Speech Check, Valence 1D, Arousal 1D, Dominance 1D, SER Examples, Combined 3D Calibration, and Collection. Setup lists the eligible packs for each role. It flags recordings shared between roles and lets you proceed. In a new experiment, the first two clips of each 1D pack are worked examples. Subsequent clips supply the scored practice. A two-clip pack supplies one example and one practice clip. Previously opened experiments keep their saved example and practice assignments. SER Examples is the listening-only set. Opening the experiment saves the pack assignments, clip roles, reference IDs, collection model scores, and 1–5 half-point scale.
+New experiments use eight handcrafted Audio Packs in this order: Sound Check, Speech Check, Valence 1D, Arousal 1D, Dominance 1D, Full Examples, Combined 3D Calibration, and Collection. Setup lists the eligible packs for each role. It flags recordings shared between roles and lets you proceed. In a new experiment, the first two clips of each 1D pack are worked examples. Subsequent clips supply the scored practice. A two-clip pack supplies one example and one practice clip. Previously opened experiments keep their saved example and practice assignments. Full Examples is the listening-only set. Opening the experiment saves the pack assignments, clip roles, reference IDs, collection model scores, and 1–5 half-point scale.
 
 At welcome, the participant can play or pause the looping tone. Five correct responses pass Sound Check, with two or three tones and the remaining responses silent. A miss draws a fresh clip of the same type and retains the correct count. If that pool runs out, **Restart** returns to the welcome screen.
 
@@ -38,7 +38,11 @@ Valence, arousal, and dominance each have a separate lesson. The participant rea
 
 A miss draws a fresh practice clip from that dimension. If the assigned practice clips run out, **Restart** begins the same dimension again and preserves the completed stages. Practice responses stay out of the study ratings.
 
-After dominance practice, participants listen to the **SER Examples** in the order saved when the experiment opened. Each screen shows one clip with the human reference scores for valence, arousal, and dominance marked on the three SAM scales. Participants can replay the clip or continue after one complete listen. They enter no ratings during this stage. The preview ends at the **Combined 3D Calibration** checkpoint after the last example.
+After dominance practice, a **Full Examples** introduction explains how a single voice can be rated on three dimensions and what the human reference scores represent. Participants then hear the examples in the order saved when the experiment opened. Each screen shows one clip with the human reference scores for valence, arousal, and dominance marked on the three SAM scales. Participants can replay the clip or continue after one complete listen. They enter no ratings during this stage.
+
+In **Combined 3D Calibration**, participants hear a practice clip and submit valence, arousal, and dominance together. The human reference scores appear after submission. Each dimension passes within ±1 point, inclusive, of its half-point reference. Two or three passing dimensions earn one clip of credit. The feedback marks the participant’s selection and highlights each reference.
+
+The assigned pack must contain at least three distinct recordings for a participant to start the experiment. Three different passing clips complete calibration. Clips are shuffled and drawn without replacement. A miss preserves earlier credit. If the pack runs out first, **Restart** returns to the combined-calibration instructions and makes only unpassed recordings available for the next attempt. Calibration responses stay out of the study ratings. The current preview ends at the handoff to collection.
 
 Previously saved single-pack experiments use their saved settings and start at the first collection clip.
 

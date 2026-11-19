@@ -8,7 +8,7 @@ from .storage import identifier
 NEXT_STAGE = {
     "valence_1d": "arousal_1d",
     "arousal_1d": "dominance_1d",
-    "dominance_1d": "examples",
+    "dominance_1d": "examples_intro",
 }
 
 
@@ -30,27 +30,41 @@ def make_trial(item, records, dimension=None):
     return trial
 
 
+def score_feedback(selected, reference):
+    lower, upper = max(1, reference - 1), min(5, reference + 1)
+    margin = max(lower - selected, selected - upper, 0)
+    return {
+        "selected": selected, "reference": reference, "lower": lower, "upper": upper,
+        "passed": margin == 0, "margin": margin,
+    }
+
+
 def next_practice(state, items, records):
+    dimension = state.get("dimension")
     if state["remaining_practice"]:
         item = items[state["remaining_practice"].pop()]
-        state.update(stage="1d_practice", trial=make_trial(item, records, state["dimension"]))
+        state.update(stage="1d_practice" if dimension else "3d_practice",
+                     trial=make_trial(item, records, dimension))
     else:
-        state["stage"] = "1d_exhausted"
+        state["stage"] = "1d_exhausted" if dimension else "3d_exhausted"
+
+
+def distinct_items(items, records):
+    # A recording imported twice can have different catalog IDs in older packs.
+    seen = set()
+    for index, item in enumerate(items):
+        recording = records[("clips", item["clip_id"])].get("sha256") or item["clip_id"]
+        if recording not in seen:
+            seen.add(recording)
+            yield index, item
 
 
 def enter_lesson(state, role, experiment, records):
     items = experiment["onboarding_items"][role]
     dimension = role.removesuffix("_1d")
-    # A recording imported twice can have different catalog IDs in older packs.
-    seen = set()
     demonstrations = []
     practice = []
-    for index, item in enumerate(items):
-        clip = records[("clips", item["clip_id"])]
-        recording = clip.get("sha256") or item["clip_id"]
-        if recording in seen:
-            continue
-        seen.add(recording)
+    for index, item in distinct_items(items, records):
         if item["purpose"] == "demo":
             demonstrations.append(make_trial(item, records, dimension))
         else:
@@ -73,7 +87,7 @@ def enter_lesson(state, role, experiment, records):
 def show_example(state, index, experiment, records):
     items = experiment["onboarding_items"]["examples"]
     if index == len(items):
-        state["stage"] = "calibration_3d"
+        state.update(stage="calibration_3d", correct=0)
         del state["trial"], state["example_number"], state["example_total"]
         return
     state.update(stage="examples", trial=make_trial(items[index], records), correct=0,
@@ -92,25 +106,58 @@ def step(state, request, experiment, records):
     elif request.action == "answer" and stage == "1d_practice" and state["trial"]["playback"] == "ended":
         if request.score is None:
             raise ValueError("Choose a score on the current SAM scale")
-        target = state.pop("trial")["reference_score"]
-        lower, upper = max(1, target - 1), min(5, target + 1)
-        margin = max(lower - request.score, request.score - upper, 0)
-        state.update(stage="1d_feedback", correct=int(margin == 0), feedback={
-            "selected": request.score, "reference": target, "lower": lower, "upper": upper,
-            "passed": margin == 0, "margin": margin,
-        })
+        feedback = score_feedback(request.score, state.pop("trial")["reference_score"])
+        state.update(stage="1d_feedback", correct=int(feedback["passed"]), feedback=feedback)
     elif request.action == "continue" and stage == "1d_feedback":
         feedback = state.pop("feedback")
         if feedback["passed"]:
             following = NEXT_STAGE[role]
-            if following == "examples":
+            if following == "examples_intro":
                 del state["remaining_practice"], state["dimension"]
-                show_example(state, 0, experiment, records)
+                state.update(stage=following, correct=0)
             else:
                 enter_lesson(state, following, experiment, records)
         else:
             next_practice(state, items, records)
     elif request.action == "restart" and stage == "1d_exhausted":
         enter_lesson(state, role, experiment, records)
+    else:
+        raise ValueError("Finish the current calibration step first")
+
+
+def combined_step(state, request, experiment, records):
+    items = experiment["onboarding_items"]["calibration_3d"]
+    stage = state["stage"]
+    if request.action == "begin" and stage == "calibration_3d":
+        # Each pass keeps the canonical clip ID from the frozen pack, including across restarts.
+        passed_clips = state.setdefault("passed_clips", [])
+        practice = [index for index, item in distinct_items(items, records)
+                    if item["clip_id"] not in passed_clips]
+        random.SystemRandom().shuffle(practice)
+        state["remaining_practice"] = practice
+        next_practice(state, items, records)
+    elif request.action == "answer" and stage == "3d_practice" and state["trial"]["playback"] == "ended":
+        if request.scores is None:
+            raise ValueError("Choose a score on each of the three SAM scales")
+        trial = state.pop("trial")
+        dimensions = {
+            name: score_feedback(score, trial["reference_scores"][name])
+            for name, score in request.scores.model_dump().items()
+        }
+        passed = sum(result["passed"] for result in dimensions.values()) >= 2
+        if passed:
+            state["passed_clips"].append(trial["clip_id"])
+        state.update(stage="3d_feedback", correct=len(state["passed_clips"]),
+                     combined_feedback={"passed": passed, "dimensions": dimensions})
+    elif request.action == "continue" and stage == "3d_feedback":
+        del state["combined_feedback"]
+        if state["correct"] == 3:
+            del state["passed_clips"], state["remaining_practice"]
+            state["stage"] = "collection_intro"
+        else:
+            next_practice(state, items, records)
+    elif request.action == "restart" and stage == "3d_exhausted":
+        del state["remaining_practice"]
+        state["stage"] = "calibration_3d"
     else:
         raise ValueError("Finish the current calibration step first")

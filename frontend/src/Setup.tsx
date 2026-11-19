@@ -1298,7 +1298,7 @@ export function Setup({
             <div>
               <h2 id="new-experiment-heading">Open an experiment</h2>
               <p>
-                Assign a pack to each stage. The participant flow currently ends after SER Examples.
+                Assign a pack to each stage. The participant flow currently ends after Combined 3D Calibration.
               </p>
             </div>
           </div>

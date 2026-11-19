@@ -11,8 +11,8 @@ const slots: { role: Role; label: string; empty: string }[] = [
   { role: "valence_1d", label: "Valence 1D", empty: "Needs a demonstration and a practice clip with reference scores." },
   { role: "arousal_1d", label: "Arousal 1D", empty: "Needs a demonstration and a practice clip with reference scores." },
   { role: "dominance_1d", label: "Dominance 1D", empty: "Needs a demonstration and a practice clip with reference scores." },
-  { role: "examples", label: "SER Examples", empty: "Needs at least one clip with reference scores." },
-  { role: "calibration_3d", label: "Combined 3D Calibration", empty: "Needs at least three clips with reference scores." },
+  { role: "examples", label: "Full Examples", empty: "Needs at least one clip with reference scores." },
+  { role: "calibration_3d", label: "Combined 3D Calibration", empty: "Needs three distinct recordings with human reference scores." },
   { role: "collection", label: "Collection", empty: "Needs a prepared speech pack with all three model scores." },
 ];
 
