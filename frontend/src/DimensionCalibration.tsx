@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { dimensions, type Dimension, type OnboardingView } from "./types";
 import "./calibration.css";
 
@@ -6,15 +6,15 @@ const scores = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 const dimensionInfo = {
   valence: {
     name: "Valence", low: "Unpleasant", high: "Pleasant",
-    explanation: "How unpleasant or pleasant does the speaker sound? A speaker can sound quietly pleased. That would be high valence even if their voice has little energy.",
+    explanation: "Valence describes how unpleasant or pleasant the speaker sounds. Someone can sound quietly pleased. That’s high valence, even when their voice has little energy.",
   },
   arousal: {
-    name: "Arousal", low: "Calm", high: "Excited",
-    explanation: "How calm or activated does the speaker sound? A person can sound highly energized when excited or when angry.",
+    name: "Arousal", low: "Calm", high: "Activated",
+    explanation: "Arousal describes how calm or energized the speaker sounds. An angry speaker and an excited speaker can both sound highly energized.",
   },
   dominance: {
     name: "Dominance", low: "Submissive", high: "In control",
-    explanation: "How submissive or in control does the speaker sound? A person can speak softly and still sound firmly in control.",
+    explanation: "Dominance describes how submissive or in control the speaker sounds. Someone can speak softly and still sound firmly in control.",
   },
 };
 
@@ -67,28 +67,105 @@ function ManikinScale({
               data-reference={score === reference || undefined}
               data-result={result ? (passed ? "pass" : "miss") : undefined}
             >
-              {score}{result && <span aria-hidden="true">{passed ? " ✓" : " ×"}</span>}
+              {score}
+              {score === reference && <span className="sr-only">, reference</span>}
+              {result && <>
+                <span className="sr-only">, your rating</span>
+                <span className="calibration-choice-mark" aria-hidden="true">{passed ? "✓" : "×"}</span>
+              </>}
             </span>
           );
         })}
       </div>
+      {reference !== undefined && (
+        <div className="calibration-marker-row" aria-hidden="true">
+          <span style={{ gridColumn: scores.indexOf(reference) + 1 }} data-score={reference}>Reference</span>
+        </div>
+      )}
       <div className="anchors"><span>{low}</span><span>{high}</span></div>
     </fieldset>
   );
 }
 
+export function SamIntroduction() {
+  return (
+    <>
+      <p>These drawings make up the Self-Assessment Manikin (SAM), a standardized picture scale for describing emotion.</p>
+      <figure className="sam-introduction">
+        {dimensions.map((dimension) => <ManikinScale key={dimension} dimension={dimension} />)}
+        <figcaption>Figure 1. The three SAM scales.</figcaption>
+      </figure>
+      <p>You’ll use these scales to rate the valence, arousal, and dominance you hear in the speaker’s voice. Choose a score from 1 to 5 on each scale. Half-points fall between two drawings.</p>
+    </>
+  );
+}
+
+type Demonstration = NonNullable<OnboardingView["demonstrations"]>[number];
+
+function WorkedExample({
+  demo, name, disabled, onPlay, onEnded, onInterrupt,
+}: {
+  demo: Demonstration;
+  name: string;
+  disabled: boolean;
+  onPlay: (player: HTMLAudioElement) => void;
+  onEnded: () => void;
+  onInterrupt: (reason: string) => void;
+}) {
+  const audio = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const player = audio.current;
+    return () => player?.pause();
+  }, []);
+  const playing = demo.playback === "playing";
+  const verb = demo.playback === "ended" ? "Replay" : "Play";
+  const audioName = demo.label === "example" ? name.toLowerCase() : `${name.toLowerCase()} example`;
+  return (
+    <div className="worked-example">
+      <div>
+        <h2>{name}</h2>
+        <span>Reference score <strong>{demo.reference_score}</strong></span>
+      </div>
+      <audio
+        ref={audio}
+        src={demo.audio_url}
+        preload="auto"
+        onEnded={onEnded}
+        onPause={(event) => {
+          if (playing && event.currentTarget.isConnected && !event.currentTarget.ended) {
+            onInterrupt("Audio playback was interrupted.");
+          }
+        }}
+        onError={() => onInterrupt("The worked example could not be played.")}
+      />
+      <button
+        type="button"
+        className="secondary"
+        disabled={disabled || playing}
+        aria-label={`${playing ? "Playing" : verb} ${audioName}`}
+        onClick={() => { if (audio.current) onPlay(audio.current); }}
+      >
+        {playing ? "Listening…" : verb}
+      </button>
+    </div>
+  );
+}
+
 export function DimensionCalibration({
-  onboarding, dimension, busy, player, onAction,
+  onboarding, dimension, busy, player, onAction, onPlayDemo, onEndDemo, onInterrupt,
 }: {
   onboarding: OnboardingView;
   dimension: Dimension;
   busy: boolean;
   player: ReactNode;
-  onAction: (action: "begin" | "answer" | "continue" | "restart", score?: number) => void;
+  onAction: (action: "answer" | "continue" | "restart", score?: number) => void;
+  onPlayDemo: (index: number, player: HTMLAudioElement) => void;
+  onEndDemo: (index: number) => void;
+  onInterrupt: (reason: string) => void;
 }) {
   const [score, setScore] = useState<number>();
-  const { stage, trial, feedback, reference_score: reference } = onboarding;
-  const { name, explanation } = dimensionInfo[dimension];
+  const { stage, trial, feedback, demonstrations } = onboarding;
+  const { explanation } = dimensionInfo[dimension];
 
   if (stage === "1d_exhausted") {
     return (
@@ -99,30 +176,10 @@ export function DimensionCalibration({
     );
   }
   if (stage === "1d_feedback" && feedback) {
-    const { selected, passed, lower, upper } = feedback;
-    const margin = Math.abs(feedback.margin);
     return (
       <>
-        <div className="calibration-result" data-result={passed ? "pass" : "miss"} role="status">
-          <strong>{passed ? "Within range" : "Outside the range"}</strong>
-          <p>You selected {selected}. The reference is {feedback.reference}, and the accepted range is {lower}–{upper}.</p>
-          {!passed && <p>Your rating was {margin} {margin === 1 ? "point" : "points"} {selected < lower ? "below" : "above"} the accepted range.</p>}
-        </div>
-        <ManikinScale dimension={dimension} selected={selected} reference={feedback.reference} passed={passed} />
+        <ManikinScale dimension={dimension} selected={feedback.selected} reference={feedback.reference} passed={feedback.passed} />
         <button disabled={busy} onClick={() => onAction("continue")}>Continue</button>
-      </>
-    );
-  }
-  if (stage === "1d_demo") {
-    return (
-      <>
-        <p>Listen to this example and consider how the speaker sounds. After playback you’ll see the human reference for {dimension}, rounded to the nearest half-point.</p>
-        {player}
-        <ManikinScale dimension={dimension} reference={reference} />
-        {reference !== undefined && (
-          <p role="status">The reference score for {dimension} is <strong>{reference}</strong>.</p>
-        )}
-        <button disabled={busy || reference === undefined} onClick={() => onAction("continue")}>Continue to practice</button>
       </>
     );
   }
@@ -130,7 +187,7 @@ export function DimensionCalibration({
     const ready = trial?.playback === "ended";
     return (
       <>
-        <p>Listen to this clip and choose a {dimension} score from 1 to 5. One rating within a point of the reference completes this practice.</p>
+        <p>Listen to the clip, then rate the speaker’s {dimension}.</p>
         {player}
         <form onSubmit={(event) => {
           event.preventDefault();
@@ -142,26 +199,32 @@ export function DimensionCalibration({
       </>
     );
   }
-  if (stage === "valence_1d") {
-    return (
-      <>
-        <p>You’ve completed the listening checks. Next, rate the emotion you hear <strong>in the speaker’s voice</strong> along three dimensions.</p>
-        <p>These Self-Assessment Manikin (SAM) pictures are visual guides. Each picture marks a whole number from 1 to 5. The half-points let you choose a position between two pictures.</p>
-        {dimensions.map((item) => (
-          <div className="calibration-lesson" key={item}>
-            <p>{dimensionInfo[item].explanation}</p>
-            <ManikinScale dimension={item} />
-          </div>
-        ))}
-        <button disabled={busy} onClick={() => onAction("begin")}>Start valence example</button>
-      </>
-    );
-  }
+  const demos = demonstrations ?? [];
+  const listening = demos.some((demo) => demo.playback === "playing");
   return (
     <>
       <p>{explanation}</p>
       <ManikinScale dimension={dimension} />
-      <button disabled={busy} onClick={() => onAction("begin")}>Start {name.toLowerCase()} example</button>
+      <p>{demos.length === 1 ? "Listen to the example, then continue." : "Listen to both examples, then continue."}</p>
+      <div className="worked-examples">
+        {demos.map((demo, index) => {
+          const name = demo.label === "example"
+            ? `${dimensionInfo[dimension].name} example${demos.length > 1 ? ` ${index + 1}` : ""}`
+            : `${demo.label === "high" ? "High" : "Low"} ${dimension}`;
+          return (
+            <WorkedExample
+              key={demo.audio_url}
+              demo={demo}
+              name={name}
+              disabled={busy || listening}
+              onPlay={(audio) => onPlayDemo(index, audio)}
+              onEnded={() => onEndDemo(index)}
+              onInterrupt={onInterrupt}
+            />
+          );
+        })}
+      </div>
+      <button disabled={busy || !demos.length || demos.some((demo) => demo.playback !== "ended")} onClick={() => onAction("continue")}>Continue</button>
     </>
   );
 }

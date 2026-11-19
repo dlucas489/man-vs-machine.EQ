@@ -80,10 +80,11 @@ export type OnboardingView = {
     | "speech_check"
     | "speech_trials"
     | "speech_exhausted"
+    | "equipment_confirmed"
+    | "sam_intro"
     | "valence_1d"
     | "arousal_1d"
     | "dominance_1d"
-    | "1d_demo"
     | "1d_practice"
     | "1d_feedback"
     | "1d_exhausted"
@@ -92,6 +93,12 @@ export type OnboardingView = {
   correct: number;
   preview_url?: string;
   dimension?: Dimension;
+  demonstrations?: {
+    label: "high" | "low" | "example";
+    reference_score: number;
+    audio_url: string;
+    playback: "ready" | "playing" | "ended";
+  }[];
   reference_score?: number;
   feedback?: {
     selected: number;

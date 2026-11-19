@@ -17,6 +17,7 @@ SAMPLE_TRIALS = ("02", "04", "05", "07", "10")
 class OnboardingAction(Input):
     action: Literal["begin", "play", "ended", "answer", "restart", "continue"]
     version: int = Field(ge=0, strict=True)
+    demo_index: int | None = Field(default=None, strict=True, ge=0, le=1)
     contains_beep: bool | None = Field(default=None, strict=True)
     audio_type: Literal["tone", "silence", "speech"] | None = None
     score: float | None = Field(default=None, strict=True, ge=1, le=5)
@@ -33,6 +34,8 @@ class OnboardingAction(Input):
         choices = sum(value is not None for value in (self.contains_beep, self.audio_type, self.score))
         if choices != (1 if self.action == "answer" else 0):
             raise ValueError("Submit exactly one choice when answering a trial")
+        if self.demo_index is not None and self.action not in ("play", "ended"):
+            raise ValueError("Select an example only for audio playback")
         return self
 
 
@@ -133,13 +136,25 @@ def answer_listening_trial(state, request):
             state["sound_heard"] = state.pop("heard")
             state["stage"] = "speech_check"
         else:
-            state["stage"] = "valence_1d"
+            state["stage"] = "equipment_confirmed"
             del state["window_seconds"]
 
 
-def update_playback(state, action, records):
-    trial = state["trial"]
-    if action == "play" and trial["playback"] == "ready":
+def update_playback(state, request, records):
+    action = request.action
+    demos = state.get("demonstrations")
+    if demos is not None:
+        if request.demo_index is None or request.demo_index >= len(demos):
+            raise ValueError("Choose an example from the current lesson")
+        if action == "play" and any(demo["playback"] == "playing" for demo in demos):
+            raise ValueError("Finish the current example before playing another")
+        trial = demos[request.demo_index]
+    else:
+        if request.demo_index is not None or "trial" not in state:
+            raise ValueError("This audio is unavailable at the current step")
+        trial = state["trial"]
+    can_play = trial["playback"] == "ready" or (demos is not None and trial["playback"] == "ended")
+    if action == "play" and can_play:
         trial.update(playback="playing", started_at=timestamp())
         if state["stage"] in ("sound_check", "speech_trials"):
             state["heard"].append(trial["clip_id"])
@@ -163,14 +178,18 @@ def apply_action(state, request, experiment, records):
         raise ValueError("This onboarding step is no longer current")
     action = request.action
     stage = state["stage"]
-    if action in ("play", "ended") and "trial" in state:
-        update_playback(state, action, records)
-    elif calibration.dimension_for(state) is not None:
+    if action in ("play", "ended"):
+        update_playback(state, request, records)
+    elif "dimension" in state:
         calibration.step(state, request, experiment, records)
     elif action == "begin" and stage == "welcome":
         begin_sound_check(state, experiment["onboarding_items"])
     elif action == "begin" and stage == "speech_check":
         begin_speech_check(state, experiment["onboarding_items"]["speech_check"], records)
+    elif action == "continue" and stage == "equipment_confirmed":
+        state["stage"] = "sam_intro"
+    elif action == "continue" and stage == "sam_intro":
+        calibration.enter_lesson(state, "valence_1d", experiment, records)
     elif action == "restart" and stage == "sound_exhausted":
         state.clear()
         state.update(welcome(experiment["onboarding_items"]))
@@ -195,20 +214,24 @@ def participant_view(session):
         result["preview_url"] = f"/api/sound-check/sample/{state['sample']}"
     if "last_correct" in state:
         result["last_correct"] = state["last_correct"]
-    dimension = calibration.dimension_for(state)
-    if dimension is not None:
-        result["dimension"] = dimension
+    if "dimension" in state:
+        result["dimension"] = state["dimension"]
+    audio_base = f"/api/sessions/{session['id']}/onboarding/audio"
+    if "demonstrations" in state:
+        result["demonstrations"] = [
+            {"label": demo["label"], "reference_score": demo["reference_score"],
+             "playback": demo["playback"], "audio_url": f"{audio_base}/{demo['id']}"}
+            for demo in state["demonstrations"]
+        ]
     if state["stage"] == "1d_feedback":
         result["feedback"] = state["feedback"]
         result["reference_score"] = state["feedback"]["reference"]
     if "trial" in state:
         trial = state["trial"]
         result["trial"] = {
-            "audio_url": f"/api/sessions/{session['id']}/onboarding/audio/{trial['id']}",
+            "audio_url": f"{audio_base}/{trial['id']}",
             "playback": trial["playback"],
         }
         if state["stage"] == "speech_trials":
             result["trial"]["window_seconds"] = state["window_seconds"]
-        if state["stage"] == "1d_demo" and trial["playback"] == "ended":
-            result["reference_score"] = trial["reference_score"]
     return result

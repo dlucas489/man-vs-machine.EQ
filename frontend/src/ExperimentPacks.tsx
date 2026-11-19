@@ -86,6 +86,7 @@ export function ExperimentPackFields({ packs, assignments, onChange }: {
         {slots.map(({ role, label, empty }) => {
           const options = packs.filter((pack) => eligible(role, pack));
           const selected = options.find((pack) => pack.id === assignments[role]);
+          const demoCount = selected && selected.items.length >= 3 ? 2 : 1;
           return (
             <div className="experiment-pack-field" key={role}>
               <label htmlFor={id + role}>{label}</label>
@@ -106,9 +107,9 @@ export function ExperimentPackFields({ packs, assignments, onChange }: {
               {!options.length && <small id={id + role + "-hint"}>{empty}</small>}
               {selected && role.endsWith("_1d") && (
                 <details>
-                  <summary>Demonstration and practice</summary>
-                  <p>Demonstration · {selected.items[0].source_id}</p>
-                  <p>Practice · {selected.items.slice(1).map((item) => item.source_id).join(", ")}</p>
+                  <summary>Worked examples and practice</summary>
+                  <p>Worked {demoCount === 1 ? "example" : "examples"} · {selected.items.slice(0, demoCount).map((item) => item.source_id).join(", ")}</p>
+                  <p>Practice · {selected.items.slice(demoCount).map((item) => item.source_id).join(", ")}</p>
                 </details>
               )}
             </div>

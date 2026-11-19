@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
-import { DimensionCalibration } from "./DimensionCalibration";
+import { DimensionCalibration, SamIntroduction } from "./DimensionCalibration";
 import type { OnboardingView, SessionView } from "./types";
 
 type Action = "begin" | "play" | "ended" | "answer" | "continue" | "restart";
@@ -11,12 +11,13 @@ const checkTitles: Record<OnboardingView["stage"], string> = {
   speech_check: "Sound Check complete",
   speech_trials: "Speech Check",
   speech_exhausted: "Speech Check",
-  valence_1d: "Rating the speaker’s voice",
+  equipment_confirmed: "Listening checks complete",
+  sam_intro: "The Self-Assessment Manikin",
+  valence_1d: "Understanding valence",
   arousal_1d: "Understanding arousal",
   dominance_1d: "Understanding dominance",
-  "1d_demo": "example",
   "1d_practice": "practice",
-  "1d_feedback": "practice feedback",
+  "1d_feedback": "Practice feedback",
   "1d_exhausted": "practice",
   examples: "Calibration practice complete",
 };
@@ -65,7 +66,11 @@ export function ParticipantOnboarding({
     heading.current?.focus();
   }, [stage, trial?.audio_url]);
 
-  async function act(action: Action, response: { contains_beep?: boolean; audio_type?: AudioType; score?: number } = {}) {
+  async function act(
+    action: Action,
+    response: { contains_beep?: boolean; audio_type?: AudioType; score?: number; demo_index?: number } = {},
+    player = audio.current,
+  ) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -77,9 +82,9 @@ export function ParticipantOnboarding({
         ...response,
       });
       onUpdate(next);
-      if (action === "play" && audio.current) {
-        playingTrial.current = true;
-        await audio.current.play();
+      if (action === "play" && player) {
+        playingTrial.current = response.demo_index === undefined;
+        await player.play();
       }
     } catch (problem) {
       await onInterrupt(`The session was interrupted. ${message(problem)}`);
@@ -139,10 +144,12 @@ export function ParticipantOnboarding({
   const checkGoal = checkingSpeech ? 3 : 5;
   const choices: AudioType[] = checkingSpeech ? ["tone", "silence", "speech"] : ["tone", "silence"];
   const dimension = onboarding.dimension;
-  const title = dimension && stage.startsWith("1d_")
+  let title = dimension && stage.startsWith("1d_")
     ? `${dimension[0].toUpperCase()}${dimension.slice(1)} ${checkTitles[stage]}`
     : checkTitles[stage];
-  const listening = trial?.playback === "playing";
+  const feedback = onboarding.feedback;
+  if (stage === "1d_feedback" && feedback) title = feedback.passed ? "Correct." : "Try Again";
+  const listening = trial?.playback === "playing" || onboarding.demonstrations?.some((demo) => demo.playback === "playing");
   const player = trial && (
     <section className="playback" aria-label={`${title} clip`}>
       <audio
@@ -177,7 +184,7 @@ export function ParticipantOnboarding({
   return (
     <main className={checkpoint ? "participant completion" : "participant"}>
       <div className="trial-heading">
-        <h1 ref={heading} tabIndex={-1}>
+        <h1 ref={heading} tabIndex={-1} data-result={feedback && (feedback.passed ? "pass" : "miss")}>
           {title}
         </h1>
         {checking && <span>{onboarding.correct} of {checkGoal} correct</span>}
@@ -228,6 +235,19 @@ export function ParticipantOnboarding({
           <p>You correctly identified five clips. Next, you’ll hear clips containing a tone, silence, or spoken English.</p>
           <p>Identify each type of audio once to complete the Speech Check.</p>
           <button disabled={busy} onClick={() => void act("begin")}>Start Speech Check</button>
+        </>
+      )}
+      {stage === "equipment_confirmed" && (
+        <>
+          <p>You’ve passed the Sound Check and Speech Check. Your equipment is ready for this experiment.</p>
+          <p>Your task is to listen to each recording and rate the emotion the speaker conveys. The next screens introduce the three terms you’ll use.</p>
+          <button disabled={busy} onClick={() => void act("continue")}>Continue</button>
+        </>
+      )}
+      {stage === "sam_intro" && (
+        <>
+          <SamIntroduction />
+          <button disabled={busy} onClick={() => void act("continue")}>Continue</button>
         </>
       )}
       {checking && trial && (
@@ -298,6 +318,9 @@ export function ParticipantOnboarding({
           busy={busy}
           player={player}
           onAction={(action, score) => void act(action, { score })}
+          onPlayDemo={(index, player) => void act("play", { demo_index: index }, player)}
+          onEndDemo={(index) => void act("ended", { demo_index: index })}
+          onInterrupt={onInterrupt}
         />
       )}
       {checkpoint && (

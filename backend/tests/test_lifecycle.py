@@ -1,6 +1,6 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -249,10 +249,10 @@ class StudyTests(unittest.TestCase):
         action = onboarding.OnboardingAction(action=kind, version=state["version"], **values)
         return studies.update_onboarding(session_id, action)["onboarding"]
 
-    def listen_to_check(self, session_id, state):
+    def listen_to_check(self, session_id, state, **playback):
         with patch.object(onboarding, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
-            state = self.onboarding_action(session_id, state, "play")
-        return self.onboarding_action(session_id, state, "ended")
+            state = self.onboarding_action(session_id, state, "play", **playback)
+        return self.onboarding_action(session_id, state, "ended", **playback)
 
     def test_speech_check_plays_unheard_replacements_and_requires_each_class(self):
         with TestClient(main.app) as client:
@@ -311,7 +311,7 @@ class StudyTests(unittest.TestCase):
                 }).status_code, 400)
                 self.assertEqual(client.get(trial["audio_url"]).status_code, 404)
             self.assertEqual(passed, {"tone", "silence", "speech"})
-            self.assertEqual(state["stage"], "valence_1d")
+            self.assertEqual(state["stage"], "equipment_confirmed")
             self.assertIsNone(client.get(url).json()["clip"])
             self.assertEqual(client.post(url + "/ratings", json={
                 "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 3),
@@ -335,9 +335,9 @@ class StudyTests(unittest.TestCase):
             state = self.listen_to_check(session_id, state)
             state = self.onboarding_action(session_id, state, "answer", audio_type=answers.pop(clip_id))
         self.assertEqual(answers, {})
-        self.assertEqual(state["stage"], "valence_1d")
+        self.assertEqual(state["stage"], "equipment_confirmed")
 
-    def start_dimension_session(self):
+    def start_dimension_session(self, *, single_demo=False):
         selections = self.onboarding_packs()
         records = self.store.records()
         third_path = self.store.data / "audio/files/3.wav"
@@ -354,15 +354,36 @@ class StudyTests(unittest.TestCase):
             "clip_id": "demo-copy", "reference_id": "ref-copy", "source_id": "Renamed demonstration",
         })
         # On a 1–7 reference scale 4.375 becomes 3.25 on 1–5, rounded half-up to 3.5.
-        for ref_id in ("ref-1", "ref-2", "ref-3"):
+        for ref_id in ("ref-2", "ref-3"):
             reference = records["reference", ref_id]
             reference["raw"] = {"valence": 4.375, "arousal": 1, "dominance": 7}
             reference["normalized"] = {"valence": 0.5625, "arousal": 0, "dominance": 1}
+        # Low is deliberately first in the pack. The lesson presents high first.
+        (self.store.data / "audio/files/low.wav").write_bytes(b"low")
+        records["clips", "demo-low"] = {
+            **records["clips", "clip-1"], "id": "demo-low", "file": "audio/files/low.wav",
+            "sha256": hashlib.sha256(b"low").hexdigest(),
+        }
+        records["packs", "calibration"]["items"].insert(0, {
+            "clip_id": "demo-low", "reference_id": "ref-low", "source_id": "Low example",
+        })
+        for clip_id, ref_id, level in (("demo-low", "ref-low", 0.125), ("clip-1", "ref-1", 0.875)):
+            records["reference", ref_id] = {
+                **records["reference", "ref-1"], "id": ref_id, "clip_id": clip_id,
+                "normalized": dict.fromkeys(studies.DIMENSIONS, level),
+                "raw": dict.fromkeys(studies.DIMENSIONS, 1 + 6 * level),
+            }
         for dimension in studies.DIMENSIONS:
             selections[dimension + "_1d"] = "calibration"
         self.store.persist(records)
         session_id, state = self.start_speech_check_session(selections=selections)
         experiment_id = self.store.get("sessions", session_id)["experiment_id"]
+        if single_demo:
+            # Experiments opened before the second demo was introduced froze one demo.
+            records = self.store.records()
+            for role in ("valence_1d", "arousal_1d", "dominance_1d"):
+                records["experiments", experiment_id]["onboarding_items"][role][1]["purpose"] = "practice"
+            self.store.persist(records)
         items = self.store.get("experiments", experiment_id)["onboarding_items"]["speech_check"]
         answers = {item["clip_id"]: item["audio_type"] for item in items}
         state = self.onboarding_action(session_id, state, "begin")
@@ -370,6 +391,12 @@ class StudyTests(unittest.TestCase):
             clip_id = self.store.get("sessions", session_id)["onboarding"]["trial"]["clip_id"]
             state = self.listen_to_check(session_id, state)
             state = self.onboarding_action(session_id, state, "answer", audio_type=answers[clip_id])
+        for intro in ("equipment_confirmed", "sam_intro"):
+            self.assertEqual(state["stage"], intro)
+            self.assertFalse(state.get("demonstrations"))
+            with self.assertRaises(ValueError):
+                self.onboarding_action(session_id, state, "begin")
+            state = self.onboarding_action(session_id, state, "continue")
         self.assertEqual(state["stage"], "valence_1d")
         return session_id, state
 
@@ -384,17 +411,29 @@ class StudyTests(unittest.TestCase):
             ):
                 with self.subTest(dimension=dimension):
                     self.assertEqual(state["stage"], dimension + "_1d")
-                    demo = self.onboarding_action(session_id, state, "begin")
-                    self.assertEqual((demo["stage"], demo["dimension"]), ("1d_demo", dimension))
-                    self.assertNotIn("reference_score", demo)
-                    self.assertEqual(client.get(demo["trial"]["audio_url"]).content, b"audio-1")
+                    demos = state["demonstrations"]
+                    self.assertEqual([(d["label"], d["reference_score"]) for d in demos],
+                                     [("high", 4.5), ("low", 1.5)])
+                    self.assertEqual([client.get(d["audio_url"]).content for d in demos], [b"audio-1", b"low"])
                     with self.assertRaises(ValueError):
-                        self.onboarding_action(session_id, demo, "continue")
-                    demo = self.listen_to_check(session_id, demo)
-                    self.assertEqual(demo["reference_score"], reference)
+                        self.onboarding_action(session_id, state, "continue")
+                    # Both examples are independently playable, including low first and replay.
+                    state = self.listen_to_check(session_id, state, demo_index=1)
+                    self.assertEqual([d["playback"] for d in state["demonstrations"]], ["ready", "ended"])
                     with self.assertRaises(ValueError):
-                        self.onboarding_action(session_id, demo, "answer", score=score)
-                    practice = self.onboarding_action(session_id, demo, "continue")
+                        self.onboarding_action(session_id, state, "continue")
+                    playing = self.onboarding_action(session_id, state, "play", demo_index=0)
+                    with self.assertRaises(ValueError):
+                        self.onboarding_action(session_id, playing, "play", demo_index=1)
+                    with self.assertRaises(ValueError):
+                        self.onboarding_action(session_id, playing, "ended", demo_index=0)
+                    with patch.object(onboarding, "datetime", wraps=datetime) as clock:
+                        clock.now.return_value = datetime.now(timezone.utc) + timedelta(minutes=1)
+                        state = self.onboarding_action(session_id, playing, "ended", demo_index=0)
+                    state = self.listen_to_check(session_id, state, demo_index=1)
+                    practice = self.onboarding_action(session_id, state, "continue")
+                    self.assertFalse(practice.get("demonstrations"))
+                    self.assertEqual(client.get(demos[0]["audio_url"]).status_code, 404)
                     self.assertEqual(practice["stage"], "1d_practice")
                     with self.assertRaises(ValueError):
                         self.onboarding_action(session_id, practice, "answer", score=score)
@@ -424,13 +463,21 @@ class StudyTests(unittest.TestCase):
             }).status_code, 400)
             self.assertEqual(self.store.list("participants"), [])
 
+    def test_frozen_single_demo_still_reaches_unheard_practice(self):
+        session_id, state = self.start_dimension_session(single_demo=True)
+        self.assertEqual(len(state["demonstrations"]), 1)
+        state = self.listen_to_check(session_id, state, demo_index=0)
+        state = self.onboarding_action(session_id, state, "continue")
+        self.assertEqual(state["stage"], "1d_practice")
+        self.assertNotIn("reference_score", state)
+
     def test_1d_misses_use_unheard_practice_then_restart_current_dimension(self):
         session_id, state = self.start_dimension_session()
 
         def practice_after_demo(intro):
-            demo = self.onboarding_action(session_id, intro, "begin")
-            demo = self.listen_to_check(session_id, demo)
-            return self.onboarding_action(session_id, demo, "continue")
+            for index in range(len(intro["demonstrations"])):
+                intro = self.listen_to_check(session_id, intro, demo_index=index)
+            return self.onboarding_action(session_id, intro, "continue")
 
         practice = self.listen_to_check(session_id, practice_after_demo(state))
         passed = self.onboarding_action(session_id, practice, "answer", score=2.5)

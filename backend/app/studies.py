@@ -96,12 +96,14 @@ def onboarding_items(selections, records):
             minimum = {"examples": 1, "calibration_3d": 3}.get(role, 2)
             if len(items) < minimum:
                 raise ValueError(f'{pack["name"]} needs at least {minimum} clips for this role')
+            # Keep one practice clip when using an older two-clip teaching pack.
+            demo_count = min(2, len(items) - 1)
             for index, item in enumerate(items):
                 reference = records.get(("reference", item.get("reference_id")))
                 if not reference or reference["clip_id"] != item["clip_id"]:
                     raise ValueError(f'{pack["name"]} needs a human reference for each clip')
                 if role.endswith("_1d"):
-                    item["purpose"] = "demo" if index == 0 else "practice"
+                    item["purpose"] = "demo" if index < demo_count else "practice"
         pools[role] = items
     return pools
 
@@ -278,10 +280,11 @@ def onboarding_audio(session_id, trial_id):
     records = store.records()
     session = records[("sessions", session_id)]
     state = session.get("onboarding", {})
-    trial = state.get("trial", {})
-    if trial.get("id") != trial_id:
-        raise KeyError("This listening trial is no longer current")
-    return store.data / records[("clips", trial["clip_id"])]["file"]
+    trials = state.get("demonstrations", []) if "trial" not in state else [state["trial"]]
+    for trial in trials:
+        if trial["id"] == trial_id:
+            return store.data / records[("clips", trial["clip_id"])]["file"]
+    raise KeyError("This listening trial is no longer current")
 
 
 def current_trial(records, session_id, position):
