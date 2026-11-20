@@ -76,11 +76,13 @@ function Protocol({ experiment }: { experiment: Experiment }) {
         <div>
           <dt>VAD input order</dt>
           <dd>
-            {experiment.input_order === "random"
-              ? (experiment.onboarding_packs ? "Random per collection clip" : "Random per participant")
-              : experiment.input_order === "fixed"
-                ? "Valence → Arousal → Dominance"
-                : "Counterbalanced per participant"}
+            {experiment.onboarding_packs
+              ? "Random per collection clip"
+              : experiment.input_order === "random"
+                ? "Random per participant"
+                : experiment.input_order === "fixed"
+                  ? "Valence → Arousal → Dominance"
+                  : "Counterbalanced per participant"}
           </dd>
         </div>
         <div>

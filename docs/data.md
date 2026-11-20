@@ -42,7 +42,7 @@ After dominance practice, a **Full Examples** introduction explains how a single
 
 In **Combined 3D Calibration**, participants hear a practice clip and submit valence, arousal, and dominance together. The human reference scores appear after submission. Each dimension passes within ±1 point, inclusive, of its half-point reference. Two or three passing dimensions earn one clip of credit. The feedback marks the participant’s selection and highlights each reference.
 
-The assigned pack must contain at least three distinct recordings for a participant to start the experiment. Three different passing clips complete calibration. Clips are shuffled and drawn without replacement. A miss preserves earlier credit. If the pack runs out first, **Restart** returns to the combined-calibration instructions and makes only unpassed recordings available for the next attempt. Calibration responses stay out of the study ratings. The current preview ends at the handoff to collection.
+The assigned pack must contain at least three distinct recordings for a participant to start the experiment. Three different passing clips complete calibration. Clips are shuffled and drawn without replacement. A miss preserves earlier credit. If the pack runs out first, **Restart** returns to the combined-calibration instructions and makes only unpassed recordings available for the next attempt. Calibration responses stay out of the study ratings. After calibration, the collection instructions show the number of study clips and the allowed listens per clip. **Begin** opens the first collection clip.
 
 Previously saved single-pack experiments use their saved settings and start at the first collection clip.
 
@@ -54,9 +54,11 @@ Enter a participant name in Setup and choose **Start collecting**. Only one part
 
 The three rating scales remain visible before and during playback, with their inputs disabled until the clip finishes. During an allowed replay, inputs lock again and retain any selected ratings. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
 
-Clip order and VAD input order are saved for each run. Random VAD input order is shuffled once per participant and stays fixed for every clip within that run; different participants can receive the same order. Fixed input order always presents Valence, Arousal, then Dominance. Experiments saved before this setting was introduced retain their cycle through all six permutations across completed participant runs; an interrupted attempt does not consume their next counterbalancing position. Copying an older experiment’s settings selects random VAD input order for the new experiment.
+In eight-pack experiments, each collection clip independently receives one of the six possible VAD orders. Adjacent clips can receive the same order. Replaying a clip keeps its order, and the saved response records the order shown alongside the three named ratings. The experiment’s clip-order setting determines the sequence of recordings separately.
 
-On completion, return the device to the researcher. Choose **Researcher: return to Setup**, enter the next participant name, and select **Run again**. Separate runs remain separate records even when a name is reused.
+Single-pack experiments retain their original protocol. Fixed order presents valence, arousal, then dominance. Random order shuffles the scales once per participant. Single-pack experiments saved before the input-order setting was introduced cycle through all six permutations across completed runs.
+
+The final submission opens the thank-you screen. The participant stays there and notifies the researcher. To start the next run, the researcher chooses **Researcher: return to Setup**, enters the next participant name, and selects **Run again**. Separate runs remain separate records even when a name is reused.
 
 There is no resume or recovery flow for an interrupted participant attempt. Reloading or leaving the app, a playback or submission failure, or **End and discard** ends the attempt and removes its responses. An unfinished attempt left by an interrupted process is discarded on startup. Start a fresh session after resolving the interruption. Completed sessions are retained and are the only participant records included in Data.
 

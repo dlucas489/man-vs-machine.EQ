@@ -63,11 +63,14 @@ class OnboardingPacks(Input):
     calibration_3d: str
 
 
+DEFAULT_INSTRUCTIONS = "Listen to each complete clip. Then rate the emotion expressed by the speaker on all three scales."
+
+
 class ExperimentInput(Input):
     name: str = Field(min_length=1, max_length=100)
     pack_id: str
     onboarding_packs: OnboardingPacks | None = None
-    instructions: str = "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue."
+    instructions: str = DEFAULT_INSTRUCTIONS
     scale: Scale = Field(default_factory=Scale)
     order: Literal["random", "fixed"] = "random"
     input_order: Literal["random", "fixed"] = "fixed"

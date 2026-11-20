@@ -26,25 +26,26 @@ const checkTitles: Record<OnboardingView["stage"], string> = {
   "3d_practice": "Rate the speaker’s voice",
   "3d_feedback": "Practice feedback",
   "3d_exhausted": "Combined calibration",
-  collection_intro: "Calibration complete",
+  collection_intro: "Data collection",
 };
 const audioLabels = { tone: "Tone", silence: "Silence", speech: "Speech" };
 type AudioType = keyof typeof audioLabels;
 
 export function ParticipantOnboarding({
-  sessionId,
+  session,
   onboarding,
   onUpdate,
   onInterrupt,
   onReturn,
 }: {
-  sessionId: string;
+  session: SessionView;
   onboarding: OnboardingView;
   onUpdate: (session: SessionView) => void;
   onInterrupt: (reason: string) => Promise<void>;
   onReturn: () => Promise<void>;
 }) {
   const { stage, trial, example, combined_feedback: combinedFeedback } = onboarding;
+  const { id: sessionId, experiment, total } = session;
   const [busy, setBusy] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [answer, setAnswer] = useState<AudioType | null>(null);
@@ -145,7 +146,6 @@ export function ParticipantOnboarding({
     }
   }
 
-  const checkpoint = stage === "collection_intro";
   const combined = stage === "calibration_3d" || stage.startsWith("3d_");
   const combinedProgress = combined && (stage !== "calibration_3d" || onboarding.correct > 0);
   const checkingSpeech = stage === "speech_trials";
@@ -195,7 +195,7 @@ export function ParticipantOnboarding({
     </section>
   );
   return (
-    <main className={checkpoint ? "participant completion" : "participant"}>
+    <main className="participant">
       <div className="trial-heading">
         <h1
           ref={heading}
@@ -330,7 +330,7 @@ export function ParticipantOnboarding({
           <button disabled={busy} onClick={() => void act("restart")}>Restart</button>
         </>
       )}
-      {dimension && !checkpoint && (
+      {dimension && stage !== "collection_intro" && (
         <DimensionCalibration
           key={`${stage}-${trial?.audio_url ?? dimension}`}
           dimension={dimension}
@@ -371,27 +371,33 @@ export function ParticipantOnboarding({
           onAnswer={(scores) => void act("answer", { scores })}
         />
       )}
-      {checkpoint && (
+      {stage === "collection_intro" && (
         <>
-          <p>You’ve passed three calibration clips. This preview ends here, before data collection.</p>
-          <button disabled={busy} onClick={() => void finish()}>Finish preview and return to Setup</button>
+          <p>You’ve completed calibration. You’ll now hear {total} audio {total === 1 ? "clip" : "clips"}. For each clip, rate the emotion you hear in the speaker’s voice.</p>
+          <p className="instructions">{experiment.instructions}</p>
+          <p>The valence, arousal, and dominance scales can appear in a different order for each clip. Check each label, then choose a score from 1 to 5. You can use half-points.</p>
+          <p>
+            {experiment.max_plays === 1
+              ? "You can listen to each clip once."
+              : `You can listen to each clip up to ${experiment.max_plays} times.`}
+            {" "}Please stay seated and focused until you finish.
+          </p>
+          <button disabled={busy} onClick={() => void act("begin")}>Begin</button>
         </>
       )}
-      {!checkpoint && (
-        <div className="researcher-controls">
-          {ending ? (
-            <div className="confirmation">
-              <p>End this attempt and return to Setup? Your progress will be discarded.</p>
-              <div className="actions">
-                <button className="danger" disabled={busy || listening} onClick={() => void finish()}>End and discard</button>
-                <button className="secondary" onClick={() => setEnding(false)}>Continue session</button>
-              </div>
+      <div className="researcher-controls">
+        {ending ? (
+          <div className="confirmation">
+            <p>End this attempt and return to Setup? Your progress will be discarded.</p>
+            <div className="actions">
+              <button className="danger" disabled={busy || listening} onClick={() => void finish()}>End and discard</button>
+              <button className="secondary" onClick={() => setEnding(false)}>Continue session</button>
             </div>
-          ) : (
-            <button className="link-button" disabled={busy || listening} onClick={() => setEnding(true)}>End session</button>
-          )}
-        </div>
-      )}
+          </div>
+        ) : (
+          <button className="link-button" disabled={busy || listening} onClick={() => setEnding(true)}>End session</button>
+        )}
+      </div>
     </main>
   );
 }

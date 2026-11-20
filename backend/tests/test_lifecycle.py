@@ -131,6 +131,7 @@ class StudyTests(unittest.TestCase):
         experiment = self.open(onboarding_packs=selections)
         saved = self.store.get("experiments", experiment["id"])
         self.assertEqual(saved["scale"], {"minimum": 1, "maximum": 5, "step": 0.5})
+        self.assertEqual(saved["input_order"], "random")
         self.assertEqual(saved["onboarding_packs"], selections)
         items = saved["onboarding_items"]
         self.assertEqual([i["purpose"] for i in items["valence_1d"]], ["demo", "practice"])
@@ -138,6 +139,12 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(len(items["calibration_3d"]), 3)
         with self.assertRaisesRegex(ValueError, "experiments using this Audio Pack"):
             catalog.delete_pack("sound")
+        # A later pack edit must not change the clips in this experiment.
+        collection = self.store.get("packs", "pack-1")
+        collection["items"].pop(0)
+        self.store.save("packs", collection)
+        session = self.start(experiment)
+        self.assertEqual(self.store.get("sessions", session["id"])["order"], ["clip-1", "clip-2"])
 
     def test_sound_check_gates_collection_and_replaces_only_missed_trials(self):
         with TestClient(main.app) as client:
@@ -624,6 +631,62 @@ class StudyTests(unittest.TestCase):
                 "position": 0, "values": dict.fromkeys(studies.DIMENSIONS, 3),
             }).status_code, 400)
             self.assertEqual(self.store.list("participants"), [])
+
+    def test_collection_begin_orders_named_ratings_and_completes_enriched_run(self):
+        with TestClient(main.app) as client:
+            session_id, state = self.start_combined_calibration()
+            url = f"/api/sessions/{session_id}"
+            for _ in range(3):
+                state = self.listen_to_check(session_id, state)
+                trial = self.store.get("sessions", session_id)["onboarding"]["trial"]
+                state = self.onboarding_action(session_id, state, "answer", scores=trial["reference_scores"])
+                state = self.onboarding_action(session_id, state, "continue")
+
+            self.assertEqual(state["stage"], "collection_intro")
+            self.assertEqual(client.post(url + "/play", json={"position": 0}).status_code, 400)
+            # Previously opened eight-pack experiments can still carry a fixed input_order.
+            protocol = self.store.get("experiments", client.get(url).json()["experiment"]["id"])
+            protocol["input_order"] = "fixed"
+            self.store.save("experiments", protocol)
+            begin = {"action": "begin", "version": state["version"]}
+            stale = {**begin, "version": state["version"] - 1}
+            self.assertEqual(client.post(url + "/onboarding", json=stale).status_code, 400)
+            orders = [["arousal", "dominance", "valence"], ["dominance", "valence", "arousal"]]
+            with patch.object(studies.random, "SystemRandom") as rng:
+                rng.return_value.choice.side_effect = orders
+                response = client.post(url + "/onboarding", json=begin)
+                self.assertEqual(response.status_code, 200, response.text)
+                session = response.json()
+                self.assertEqual(session["total"], len(orders))
+                self.assertNotIn("onboarding", session)
+                self.assertEqual(client.post(url + "/onboarding", json=begin).json(), session)
+
+            for position, order in enumerate(orders):
+                self.assertEqual(session["dimension_order"], order)
+                self.assertEqual(session["clip"]["id"], f"clip-{position + 1}")
+                self.assertNotIn("reference", json.dumps(session["clip"]))
+                with patch.object(studies, "timestamp", return_value="2000-01-01T00:00:00+00:00"):
+                    played = client.post(url + "/play", json={"position": position}).json()
+                self.assertEqual(played["dimension_order"], order)
+                values = {"valence": 4.5 - position, "arousal": 2 + position, "dominance": 1}
+                rating = {"position": position, "values": values}
+                self.assertEqual(client.post(url + "/ratings", json=rating).status_code, 400)
+                ended = client.post(url + "/ended", json={"position": position}).json()
+                self.assertEqual(ended["dimension_order"], order)
+                session = client.post(url + "/ratings", json=rating).json()
+                self.assertEqual(session["position"], position + 1)
+                self.store.rebuild()
+                self.assertEqual(client.post(url + "/ratings", json=rating).json(), session)
+                self.assertEqual(client.get(url).json(), session)
+                saved = self.store.get("participants", f"{session_id}-{position}")
+                self.assertEqual((saved["raw"], saved["dimension_order"]), (values, order))
+
+            self.assertIsNotNone(session["completed_at"])
+            self.assertIsNone(session["clip"])
+            self.assertEqual(client.post(url + "/discard").status_code, 400)
+            rows = analysis.comparison(session["experiment"]["id"], kind="participant")["rows"]
+            self.assertEqual({row["clip_id"] for row in rows}, {"clip-1", "clip-2"})
+            self.assertEqual(len(rows), len(orders))
 
     def test_1d_misses_use_unheard_practice_then_restart_current_dimension(self):
         session_id, state = self.start_dimension_session()

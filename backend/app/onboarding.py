@@ -208,6 +208,8 @@ def apply_action(state, request, experiment, records):
         if state["trial"]["playback"] != "ended":
             raise ValueError("Listen to the complete example before continuing")
         calibration.show_example(state, state["example_number"], experiment, records)
+    elif action == "begin" and stage == "collection_intro":
+        state["stage"] = "collection"
     elif action == "restart" and stage == "sound_exhausted":
         state.clear()
         state.update(welcome(experiment["onboarding_items"]))

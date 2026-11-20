@@ -77,7 +77,8 @@ export type SessionRecord = {
   experiment_id: string;
   position: number;
   order: string[];
-  dimension_order: Dimension[];
+  dimension_order?: Dimension[];
+  dimension_orders?: Dimension[][];
   completed_at: string | null;
 };
 export type OnboardingView = {
@@ -142,7 +143,7 @@ export type SessionView = {
   experiment: Pick<
     Experiment,
     "id" | "name" | "instructions" | "scale" | "order" | "max_plays"
-  >;
+  > & { has_onboarding: boolean };
   clip: null | {
     id: string;
     duration: number;

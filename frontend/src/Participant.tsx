@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message } from "./api";
+import { ManikinScale } from "./DimensionCalibration";
 import { ParticipantOnboarding } from "./ParticipantOnboarding";
 import {
   dimensions,
@@ -25,7 +26,8 @@ export function Participant({
   onReturn: () => Promise<void>;
 }) {
   const [values, setValues] = useState<Partial<VAD>>({});
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"playback" | "submission" | "discard" | null>(null);
+  const busy = pending !== null;
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [failure, setFailure] = useState("");
@@ -40,17 +42,11 @@ export function Participant({
 
   useEffect(() => {
     mounted.current = true;
+    heading.current?.focus();
     return () => {
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    setValues({});
-    setElapsed(0);
-    setPlaying(false);
-    playingRef.current = false;
-    heading.current?.focus();
-  }, [session.position]);
 
   async function discard(reason: string) {
     if (stopping.current) return;
@@ -59,7 +55,7 @@ export function Participant({
     audio.current?.pause();
     setPlaying(false);
     setFailure(reason);
-    setBusy(true);
+    setPending("discard");
     setDiscardError("");
     try {
       await api(`/sessions/${session.id}/discard`, "POST");
@@ -76,14 +72,14 @@ export function Participant({
         setDiscardError(message(problem));
       }
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setPending(null);
       stopping.current = false;
     }
   }
 
   async function play() {
     if (!session.clip || !audio.current || busy || playing || failure) return;
-    setBusy(true);
+    setPending("playback");
     try {
       onUpdate(
         await api<SessionView>(`/sessions/${session.id}/play`, "POST", {
@@ -98,7 +94,7 @@ export function Participant({
     } catch (problem) {
       await discard(`Playback was interrupted. ${message(problem)}`);
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setPending(null);
     }
   }
 
@@ -106,7 +102,7 @@ export function Participant({
     playingRef.current = false;
     setPlaying(false);
     if (failure || stopping.current) return;
-    setBusy(true);
+    setPending("playback");
     try {
       onUpdate(
         await api<SessionView>(`/sessions/${session.id}/ended`, "POST", {
@@ -116,13 +112,13 @@ export function Participant({
     } catch (problem) {
       await discard(message(problem));
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setPending(null);
     }
   }
 
   async function submit() {
     if (!session.clip?.playback.ended || playing || busy || failure) return;
-    setBusy(true);
+    setPending("submission");
     try {
       onUpdate(
         await api<SessionView>(`/sessions/${session.id}/ratings`, "POST", {
@@ -133,7 +129,7 @@ export function Participant({
     } catch (problem) {
       await discard(`The response could not be saved. ${message(problem)}`);
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setPending(null);
     }
   }
 
@@ -169,7 +165,7 @@ export function Participant({
     return (
       <ParticipantOnboarding
         key={session.id}
-        sessionId={session.id}
+        session={session}
         onboarding={session.onboarding}
         onUpdate={onUpdate}
         onInterrupt={discard}
@@ -185,11 +181,8 @@ export function Participant({
             <path d="m8 16 5 5 11-12" />
           </svg>
         </div>
-        <h1>Thank you.</h1>
-        <p>
-          Your responses have been recorded. Please return the device to the
-          researcher.
-        </p>
+        <h1 ref={heading} tabIndex={-1}>Thank you for your participation!</h1>
+        <p>Your part of the experiment is complete and your responses have been saved. Please notify the researcher that you’re done and stay on this screen.</p>
         <button className="secondary" onClick={() => void onReturn()}>
           Researcher: return to Setup
         </button>
@@ -209,14 +202,17 @@ export function Participant({
     ),
   );
   const order = session.dimension_order || [...dimensions];
+  function select(dimension: Dimension, score: number) {
+    setValues((previous) => ({ ...previous, [dimension]: score }));
+  }
 
   return (
     <main className="participant">
       <div className="trial-heading">
-        <h1 ref={heading} tabIndex={-1}>
+        <h1 ref={heading} tabIndex={-1} aria-describedby="collection-progress">
           Listen, then rate
         </h1>
-        <span>
+        <span id="collection-progress">
           Clip {session.position + 1} of {session.total}
         </span>
       </div>
@@ -287,7 +283,15 @@ export function Participant({
           void submit();
         }}
       >
-        {order.map((dimension) => (
+        {order.map((dimension) => experiment.has_onboarding ? (
+          <ManikinScale
+            key={dimension}
+            dimension={dimension}
+            disabled={!ready}
+            selected={values[dimension]}
+            onSelect={(score) => select(dimension, score)}
+          />
+        ) : (
           <fieldset
             key={dimension}
             className="rating-scale"
@@ -317,12 +321,7 @@ export function Participant({
                       value={choice}
                       required
                       checked={values[dimension] === choice}
-                      onChange={() =>
-                        setValues((previous) => ({
-                          ...previous,
-                          [dimension]: choice,
-                        }))
-                      }
+                      onChange={() => select(dimension, choice)}
                     />
                     <span>
                       {Number.isInteger(choice) ? choice : choice.toFixed(3)}
@@ -343,12 +342,7 @@ export function Participant({
                   max={experiment.scale.maximum}
                   step={experiment.scale.step}
                   value={values[dimension] ?? ""}
-                  onChange={(event) =>
-                    setValues((previous) => ({
-                      ...previous,
-                      [dimension]: Number(event.target.value),
-                    }))
-                  }
+                  onChange={(event) => select(dimension, Number(event.target.value))}
                 />
               </label>
             )}
@@ -362,10 +356,10 @@ export function Participant({
               dimensions.some((dimension) => values[dimension] === undefined)
             }
           >
-            {busy
+            {pending === "submission"
               ? "Saving…"
               : session.position + 1 === session.total
-                ? "Submit and finish"
+                ? (experiment.has_onboarding ? "Finish" : "Submit and finish")
                 : "Submit and continue"}
           </button>
         </div>

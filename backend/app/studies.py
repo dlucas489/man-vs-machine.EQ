@@ -7,11 +7,14 @@ from itertools import permutations
 
 from . import calibration, onboarding
 from .inference import selected_predictions
-from .schemas import normalize
+from .schemas import DEFAULT_INSTRUCTIONS, normalize
 from .storage import identifier, store, timestamp
 
 DIMENSIONS = ("valence", "arousal", "dominance")
 QUESTION_ORDERS = list(permutations(DIMENSIONS))
+OLD_SINGLE_PLAY_INSTRUCTIONS = (
+    "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue."
+)
 
 
 def experiment_items(pack, records):
@@ -129,6 +132,7 @@ def create_experiment(request):
             if "scale" in request.model_fields_set and protocol["scale"] != scale:
                 raise ValueError("Enriched experiments use the 1–5 scale in half-point steps")
             protocol["scale"] = scale
+            protocol["input_order"] = "random"
             protocol["onboarding_items"] = onboarding_items(protocol["onboarding_packs"], records)
         experiment = {
             "id": identifier("experiment"), "created_at": timestamp(),
@@ -210,25 +214,14 @@ def create_session(request):
         if not participant:
             raise ValueError("Enter a participant name")
         pack = records[("packs", experiment["pack_id"])]
-        order = [item["clip_id"] for item in pack["items"]]
+        order = [item["clip_id"] for item in experiment.get("comparison_items", pack["items"])]
         if experiment["order"] == "random":
             random.SystemRandom().shuffle(order)
-        dimension_order = list(DIMENSIONS)
-        if experiment.get("input_order") == "random":
-            random.SystemRandom().shuffle(dimension_order)
-        elif "input_order" not in experiment:
-            # Saved protocols retain their original counterbalancing behavior.
-            completed = sum(
-                kind == "sessions" and value["experiment_id"] == experiment["id"]
-                and completed_session(value, records)
-                for (kind, _), value in records.items()
-            )
-            dimension_order = list(QUESTION_ORDERS[completed % len(QUESTION_ORDERS)])
         session = {
             "id": identifier("session"), "created_at": timestamp(),
             "experiment_id": experiment["id"], "participant": participant,
             **request.model_dump(include={"age", "sex"}, exclude_none=True),
-            "order": order, "dimension_order": dimension_order,
+            "order": order,
             "position": 0, "playback": {}, "completed_at": None,
         }
         if experiment.get("onboarding_packs"):
@@ -239,9 +232,28 @@ def create_session(request):
                     "Open a new experiment with a calibration pack that contains at least three."
                 )
             session["onboarding"] = onboarding.welcome(pools)
+        else:
+            dimension_order = list(DIMENSIONS)
+            if experiment.get("input_order") == "random":
+                random.SystemRandom().shuffle(dimension_order)
+            elif "input_order" not in experiment:
+                # Saved protocols retain their original counterbalancing behavior.
+                completed = sum(
+                    kind == "sessions" and value["experiment_id"] == experiment["id"]
+                    and completed_session(value, records)
+                    for (kind, _), value in records.items()
+                )
+                dimension_order = list(QUESTION_ORDERS[completed % len(QUESTION_ORDERS)])
+            session["dimension_order"] = dimension_order
         records[("sessions", session["id"])] = session
         store.persist(records)
         return session_view(session["id"], records)
+
+
+def trial_dimension_order(session, position):
+    if "dimension_orders" in session and position < len(session["order"]):
+        return session["dimension_orders"][position]
+    return session.get("dimension_order", list(DIMENSIONS))
 
 
 def session_view(session_id, records=None):
@@ -256,17 +268,22 @@ def session_view(session_id, records=None):
         asset = records[("clips", session["order"][position])]
         playback = session["playback"].get(str(position), {"plays": 0, "ended": False})
         clip = {"id": asset["id"], "duration": asset["duration"], "playback": playback}
+    protocol = {key: experiment[key] for key in (
+        "id", "name", "instructions", "scale", "order", "max_plays"
+    )}
+    protocol["has_onboarding"] = bool(experiment.get("onboarding_packs"))
+    if (protocol["has_onboarding"] and protocol["max_plays"] > 1
+            and protocol["instructions"] == OLD_SINGLE_PLAY_INSTRUCTIONS):
+        protocol["instructions"] = DEFAULT_INSTRUCTIONS
     return {
         key: session[key]
         for key in ("id", "participant", "position", "completed_at")
     } | {
         "total": len(session["order"]), "clip": clip,
         **({"onboarding": onboarding.participant_view(session)} if "onboarding" in session else {}),
-        "dimension_order": session.get("dimension_order", list(DIMENSIONS)),
+        "dimension_order": trial_dimension_order(session, position),
         # Participant responses contain only the protocol, never reference/model scores.
-        "experiment": {key: experiment[key] for key in (
-            "id", "name", "instructions", "scale", "order", "max_plays"
-        )},
+        "experiment": protocol,
     }
 
 
@@ -275,9 +292,17 @@ def update_onboarding(session_id, request):
         records = store.records()
         session = records[("sessions", session_id)]
         experiment = records[("experiments", session["experiment_id"])]
+        if request.action == "begin" and request.version == session.get("collection_begin_version"):
+            return session_view(session_id, records)
         if experiment.get("status") != "open" or "onboarding" not in session:
             raise ValueError("This session is not in onboarding")
-        onboarding.apply_action(session["onboarding"], request, experiment, records)
+        state = session["onboarding"]
+        onboarding.apply_action(state, request, experiment, records)
+        if state["stage"] == "collection":
+            rng = random.SystemRandom()
+            session["dimension_orders"] = [list(rng.choice(QUESTION_ORDERS)) for _ in session["order"]]
+            session["collection_begin_version"] = request.version
+            del session["onboarding"]
         store.persist(records)
         return session_view(session_id, records)
 
@@ -368,6 +393,7 @@ def submit_rating(session_id, request):
             "id": rating_id, "session_id": session_id,
             "experiment_id": experiment["id"], "participant": session["participant"],
             "clip_id": session["order"][request.position], "position": request.position,
+            "dimension_order": trial_dimension_order(session, request.position),
             "raw": raw, "normalized": normalized, "scale": experiment["scale"],
             "created_at": timestamp(),
         }

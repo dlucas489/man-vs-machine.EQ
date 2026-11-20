@@ -130,6 +130,7 @@ export default function App() {
   if (session) {
     return (
       <Participant
+        key={`${session.id}-${session.onboarding ? "onboarding" : session.position}`}
         session={session}
         onUpdate={update}
         onReturn={returnToSetup}
