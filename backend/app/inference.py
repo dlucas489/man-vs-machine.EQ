@@ -62,7 +62,12 @@ def preparation(pack, records=None):
 
 
 def pack_view(pack, records=None):
-    return {**pack, "preparation": preparation(pack, records)}
+    records = store.records() if records is None else records
+    items = [
+        {**item, "sha256": records[("clips", item["clip_id"])].get("sha256")}
+        for item in pack["items"]
+    ]
+    return {**pack, "items": items, "preparation": preparation(pack, records)}
 
 
 def prepare_pack(pack_id):

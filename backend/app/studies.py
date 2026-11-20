@@ -5,12 +5,16 @@ import random
 from datetime import datetime, timezone
 from itertools import permutations
 
+from . import calibration, onboarding
 from .inference import selected_predictions
-from .schemas import normalize
+from .schemas import DEFAULT_INSTRUCTIONS, normalize
 from .storage import identifier, store, timestamp
 
 DIMENSIONS = ("valence", "arousal", "dominance")
 QUESTION_ORDERS = list(permutations(DIMENSIONS))
+OLD_SINGLE_PLAY_INSTRUCTIONS = (
+    "Listen to each complete clip once. Rate the emotion expressed by the speaker on all three scales, then continue."
+)
 
 
 def experiment_items(pack, records):
@@ -68,6 +72,45 @@ def initialize():
         store.persist(records)
 
 
+def onboarding_items(selections, records):
+    """Snapshot each assigned pool in the order the researcher selected."""
+    pools = {}
+    for role, pack_id in selections.items():
+        pack = records[("packs", pack_id)]
+        items = [dict(item) for item in pack["items"]]
+        if role in ("sound_check", "speech_check"):
+            labels = []
+            for item in items:
+                if isinstance(item.get("contains_beep"), bool):
+                    label = "tone" if item["contains_beep"] else "silence"
+                elif role == "speech_check" and item.get("reference_id"):
+                    label = "speech"
+                else:
+                    raise ValueError(f'{pack["name"]} has a clip without a listening-check answer key')
+                item["audio_type"] = label
+                labels.append(label)
+            if role == "sound_check" and (
+                len(items) < 5 or min(labels.count("tone"), labels.count("silence")) < 2
+            ):
+                raise ValueError("Sound Check needs five trials including at least two tones and two silences")
+            if role == "speech_check" and set(labels) != {"tone", "silence", "speech"}:
+                raise ValueError("Speech Check needs tone, silence, and speech trials")
+        else:
+            minimum = {"examples": 1, "calibration_3d": 3}.get(role, 2)
+            if len(items) < minimum:
+                raise ValueError(f'{pack["name"]} needs at least {minimum} clips for this role')
+            # Keep one practice clip when using an older two-clip teaching pack.
+            demo_count = min(2, len(items) - 1)
+            for index, item in enumerate(items):
+                reference = records.get(("reference", item.get("reference_id")))
+                if not reference or reference["clip_id"] != item["clip_id"]:
+                    raise ValueError(f'{pack["name"]} needs a human reference for each clip')
+                if role.endswith("_1d"):
+                    item["purpose"] = "demo" if index < demo_count else "practice"
+        pools[role] = items
+    return pools
+
+
 def create_experiment(request):
     with store.writing():
         records = store.records()
@@ -83,9 +126,17 @@ def create_experiment(request):
         name = request.name.strip()
         if not name:
             raise ValueError("Enter an experiment name")
+        protocol = request.model_dump(exclude_none=True)
+        if request.onboarding_packs:
+            scale = {"minimum": 1.0, "maximum": 5.0, "step": 0.5}
+            if "scale" in request.model_fields_set and protocol["scale"] != scale:
+                raise ValueError("Enriched experiments use the 1–5 scale in half-point steps")
+            protocol["scale"] = scale
+            protocol["input_order"] = "random"
+            protocol["onboarding_items"] = onboarding_items(protocol["onboarding_packs"], records)
         experiment = {
             "id": identifier("experiment"), "created_at": timestamp(),
-            **request.model_dump(), "name": name, "status": "open",
+            **protocol, "name": name, "status": "open",
             "closed_at": None, "comparison_items": items,
         }
         records[("experiments", experiment["id"])] = experiment
@@ -163,30 +214,46 @@ def create_session(request):
         if not participant:
             raise ValueError("Enter a participant name")
         pack = records[("packs", experiment["pack_id"])]
-        order = [item["clip_id"] for item in pack["items"]]
+        order = [item["clip_id"] for item in experiment.get("comparison_items", pack["items"])]
         if experiment["order"] == "random":
             random.SystemRandom().shuffle(order)
-        dimension_order = list(DIMENSIONS)
-        if experiment.get("input_order") == "random":
-            random.SystemRandom().shuffle(dimension_order)
-        elif "input_order" not in experiment:
-            # Saved protocols retain their original counterbalancing behavior.
-            completed = sum(
-                kind == "sessions" and value["experiment_id"] == experiment["id"]
-                and completed_session(value, records)
-                for (kind, _), value in records.items()
-            )
-            dimension_order = list(QUESTION_ORDERS[completed % len(QUESTION_ORDERS)])
         session = {
             "id": identifier("session"), "created_at": timestamp(),
             "experiment_id": experiment["id"], "participant": participant,
             **request.model_dump(include={"age", "sex"}, exclude_none=True),
-            "order": order, "dimension_order": dimension_order,
+            "order": order,
             "position": 0, "playback": {}, "completed_at": None,
         }
+        if experiment.get("onboarding_packs"):
+            pools = experiment["onboarding_items"]
+            if len(list(calibration.distinct_items(pools["calibration_3d"], records))) < 3:
+                raise ValueError(
+                    "This experiment needs three distinct recordings for combined calibration. "
+                    "Open a new experiment with a calibration pack that contains at least three."
+                )
+            session["onboarding"] = onboarding.welcome(pools)
+        else:
+            dimension_order = list(DIMENSIONS)
+            if experiment.get("input_order") == "random":
+                random.SystemRandom().shuffle(dimension_order)
+            elif "input_order" not in experiment:
+                # Saved protocols retain their original counterbalancing behavior.
+                completed = sum(
+                    kind == "sessions" and value["experiment_id"] == experiment["id"]
+                    and completed_session(value, records)
+                    for (kind, _), value in records.items()
+                )
+                dimension_order = list(QUESTION_ORDERS[completed % len(QUESTION_ORDERS)])
+            session["dimension_order"] = dimension_order
         records[("sessions", session["id"])] = session
         store.persist(records)
         return session_view(session["id"], records)
+
+
+def trial_dimension_order(session, position):
+    if "dimension_orders" in session and position < len(session["order"]):
+        return session["dimension_orders"][position]
+    return session.get("dimension_order", list(DIMENSIONS))
 
 
 def session_view(session_id, records=None):
@@ -197,21 +264,58 @@ def session_view(session_id, records=None):
     if position >= len(session["order"]) and not completed_session(session, records):
         raise ValueError("This participant attempt is incomplete. Discard it and start again.")
     clip = None
-    if position < len(session["order"]):
+    if "onboarding" not in session and position < len(session["order"]):
         asset = records[("clips", session["order"][position])]
         playback = session["playback"].get(str(position), {"plays": 0, "ended": False})
         clip = {"id": asset["id"], "duration": asset["duration"], "playback": playback}
+    protocol = {key: experiment[key] for key in (
+        "id", "name", "instructions", "scale", "order", "max_plays"
+    )}
+    protocol["has_onboarding"] = bool(experiment.get("onboarding_packs"))
+    if (protocol["has_onboarding"] and protocol["max_plays"] > 1
+            and protocol["instructions"] == OLD_SINGLE_PLAY_INSTRUCTIONS):
+        protocol["instructions"] = DEFAULT_INSTRUCTIONS
     return {
         key: session[key]
         for key in ("id", "participant", "position", "completed_at")
     } | {
         "total": len(session["order"]), "clip": clip,
-        "dimension_order": session.get("dimension_order", list(DIMENSIONS)),
+        **({"onboarding": onboarding.participant_view(session)} if "onboarding" in session else {}),
+        "dimension_order": trial_dimension_order(session, position),
         # Participant responses contain only the protocol, never reference/model scores.
-        "experiment": {key: experiment[key] for key in (
-            "id", "name", "instructions", "scale", "order", "max_plays"
-        )},
+        "experiment": protocol,
     }
+
+
+def update_onboarding(session_id, request):
+    with store.writing():
+        records = store.records()
+        session = records[("sessions", session_id)]
+        experiment = records[("experiments", session["experiment_id"])]
+        if request.action == "begin" and request.version == session.get("collection_begin_version"):
+            return session_view(session_id, records)
+        if experiment.get("status") != "open" or "onboarding" not in session:
+            raise ValueError("This session is not in onboarding")
+        state = session["onboarding"]
+        onboarding.apply_action(state, request, experiment, records)
+        if state["stage"] == "collection":
+            rng = random.SystemRandom()
+            session["dimension_orders"] = [list(rng.choice(QUESTION_ORDERS)) for _ in session["order"]]
+            session["collection_begin_version"] = request.version
+            del session["onboarding"]
+        store.persist(records)
+        return session_view(session_id, records)
+
+
+def onboarding_audio(session_id, trial_id):
+    records = store.records()
+    session = records[("sessions", session_id)]
+    state = session.get("onboarding", {})
+    trials = state.get("demonstrations", []) if "trial" not in state else [state["trial"]]
+    for trial in trials:
+        if trial["id"] == trial_id:
+            return store.data / records[("clips", trial["clip_id"])]["file"]
+    raise KeyError("This listening trial is no longer current")
 
 
 def current_trial(records, session_id, position):
@@ -219,6 +323,8 @@ def current_trial(records, session_id, position):
     experiment = records[("experiments", session["experiment_id"])]
     if experiment.get("status") != "open":
         raise ValueError("This experiment is closed")
+    if "onboarding" in session:
+        raise ValueError("Complete participant onboarding before beginning collection")
     if position != session["position"] or position >= len(session["order"]):
         raise ValueError("This trial is no longer current")
     return session, experiment
@@ -287,6 +393,7 @@ def submit_rating(session_id, request):
             "id": rating_id, "session_id": session_id,
             "experiment_id": experiment["id"], "participant": session["participant"],
             "clip_id": session["order"][request.position], "position": request.position,
+            "dimension_order": trial_dimension_order(session, request.position),
             "raw": raw, "normalized": normalized, "scale": experiment["scale"],
             "created_at": timestamp(),
         }

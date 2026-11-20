@@ -1,8 +1,17 @@
 export const dimensions = ["valence", "arousal", "dominance"] as const;
 export type Dimension = (typeof dimensions)[number];
 export type VAD = Record<Dimension, number>;
+type CalibrationFeedback = {
+  selected: number;
+  reference: number;
+  lower: number;
+  upper: number;
+  passed: boolean;
+  margin: number;
+};
 export type Scale = { minimum: number; maximum: number; step: number };
 export type PackItem = {
+  sha256?: string | null;
   clip_id: string;
   reference_id?: string;
   contains_beep?: boolean;
@@ -36,7 +45,17 @@ export type Clip = {
 };
 export type PackDetail = Pack & { clips: Clip[] };
 type StudyClip = Clip & { reference: NonNullable<Clip["reference"]> };
+export type OnboardingRole =
+  | "sound_check"
+  | "speech_check"
+  | "valence_1d"
+  | "arousal_1d"
+  | "dominance_1d"
+  | "examples"
+  | "calibration_3d";
+
 export type Experiment = {
+  onboarding_packs?: Record<OnboardingRole, string>;
   id: string;
   name: string;
   pack_id: string;
@@ -58,10 +77,63 @@ export type SessionRecord = {
   experiment_id: string;
   position: number;
   order: string[];
-  dimension_order: Dimension[];
+  dimension_order?: Dimension[];
+  dimension_orders?: Dimension[][];
   completed_at: string | null;
 };
+export type OnboardingView = {
+  stage:
+    | "welcome"
+    | "sound_check"
+    | "sound_exhausted"
+    | "speech_check"
+    | "speech_trials"
+    | "speech_exhausted"
+    | "equipment_confirmed"
+    | "sam_intro"
+    | "valence_1d"
+    | "arousal_1d"
+    | "dominance_1d"
+    | "1d_practice"
+    | "1d_feedback"
+    | "1d_exhausted"
+    | "examples_intro"
+    | "examples"
+    | "calibration_3d"
+    | "3d_practice"
+    | "3d_feedback"
+    | "3d_exhausted"
+    | "collection_intro";
+  version: number;
+  correct: number;
+  preview_url?: string;
+  dimension?: Dimension;
+  example?: {
+    number: number;
+    total: number;
+    reference_scores: VAD;
+  };
+  demonstrations?: {
+    label: "high" | "low" | "example";
+    reference_score: number;
+    audio_url: string;
+    playback: "ready" | "playing" | "ended";
+  }[];
+  reference_score?: number;
+  feedback?: CalibrationFeedback;
+  combined_feedback?: {
+    passed: boolean;
+    dimensions: Record<Dimension, CalibrationFeedback>;
+  };
+  trial?: {
+    audio_url: string;
+    playback: "ready" | "playing" | "ended";
+    window_seconds?: number;
+  };
+  last_correct?: boolean;
+};
 export type SessionView = {
+  onboarding?: OnboardingView;
   id: string;
   participant: string;
   position: number;
@@ -71,7 +143,7 @@ export type SessionView = {
   experiment: Pick<
     Experiment,
     "id" | "name" | "instructions" | "scale" | "order" | "max_plays"
-  >;
+  > & { has_onboarding: boolean };
   clip: null | {
     id: string;
     duration: number;

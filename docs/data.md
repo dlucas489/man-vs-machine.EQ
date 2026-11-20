@@ -26,7 +26,25 @@ Creation also prepares audEERING, Odyssey, and Whisper scores for every clip. Ex
 
 ## Open an experiment
 
-Choose a ready Audio Pack, name the experiment, and review the instructions, participant scale, clip order, VAD input order, and maximum listens. The defaults are 1–7 ratings, random clip order per participant, fixed Valence → Arousal → Dominance input order, and one listen. Under **Edit participant instructions and protocol**, clip order and VAD input order can each be set to fixed or random independently. Opening the experiment fixes its protocol, selected recordings, references, and model prediction records. Later pack preparation cannot change those comparisons.
+New experiments use eight handcrafted Audio Packs in this order: Sound Check, Speech Check, Valence 1D, Arousal 1D, Dominance 1D, Full Examples, Combined 3D Calibration, and Collection. Setup lists the eligible packs for each role. It flags recordings shared between roles and lets you proceed. In a new experiment, the first two clips of each 1D pack are worked examples. Subsequent clips supply the scored practice. A two-clip pack supplies one example and one practice clip. Previously opened experiments keep their saved example and practice assignments. Full Examples is the listening-only set. Opening the experiment saves the pack assignments, clip roles, reference IDs, collection model scores, and 1–5 half-point scale.
+
+At welcome, the participant can play or pause the looping tone. Five correct responses pass Sound Check, with two or three tones and the remaining responses silent. A miss draws a fresh clip of the same type and retains the correct count. If that pool runs out, **Restart** returns to the welcome screen.
+
+In Speech Check, the participant identifies one tone, one silence, and one clip of English speech in shuffled order. The first attempt draws from clips unused in Sound Check and excludes the preview tone. All three choices unlock after the same listening interval, set by the longest clip in the Speech Check pack. A miss keeps the earlier correct answers and draws another recording of the missed type. When a required type runs out, **Restart** returns to the completed Sound Check checkpoint. The participant can then start a fresh Speech Check using the full assigned pack.
+
+After Speech Check, one screen confirms the equipment checks and explains the task of rating the emotion conveyed by the speaker. The next screen introduces the Self-Assessment Manikin (SAM) with Figure 1, showing all three scales from 1 to 5 with half-points.
+
+Valence, arousal, and dominance each have a separate lesson. The participant reads the definition and can listen to both worked examples, with their reference scores visible. The higher-scoring example appears first. Once the participant has listened to every example in the lesson, they rate an unheard practice clip. One rating within ±1 point of the human annotator mean rounded to the nearest half-point passes the dimension, including either boundary. The feedback reads **Correct.** or **Try Again** and highlights the reference on the scale.
+
+A miss draws a fresh practice clip from that dimension. If the assigned practice clips run out, **Restart** begins the same dimension again and preserves the completed stages. Practice responses stay out of the study ratings.
+
+After dominance practice, a **Full Examples** introduction explains how a single voice can be rated on three dimensions and what the human reference scores represent. Participants then hear the examples in the order saved when the experiment opened. Each screen shows one clip with the human reference scores for valence, arousal, and dominance marked on the three SAM scales. Participants can replay the clip or continue after one complete listen. They enter no ratings during this stage.
+
+In **Combined 3D Calibration**, participants hear a practice clip and submit valence, arousal, and dominance together. The human reference scores appear after submission. Each dimension passes within ±1 point, inclusive, of its half-point reference. Two or three passing dimensions earn one clip of credit. The feedback marks the participant’s selection and highlights each reference.
+
+The assigned pack must contain at least three distinct recordings for a participant to start the experiment. Three different passing clips complete calibration. Clips are shuffled and drawn without replacement. A miss preserves earlier credit. If the pack runs out first, **Restart** returns to the combined-calibration instructions and makes only unpassed recordings available for the next attempt. Calibration responses stay out of the study ratings. After calibration, the collection instructions show the number of study clips and the allowed listens per clip. **Begin** opens the first collection clip.
+
+Previously saved single-pack experiments use their saved settings and start at the first collection clip.
 
 Only one experiment can be open at a time. **Close experiment** ends collection while retaining its data. A closed experiment cannot collect more participants; **Copy settings for next experiment** fills a new configuration for review before opening it.
 
@@ -36,9 +54,11 @@ Enter a participant name in Setup and choose **Start collecting**. Only one part
 
 The three rating scales remain visible before and during playback, with their inputs disabled until the clip finishes. During an allowed replay, inputs lock again and retain any selected ratings. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
 
-Clip order and VAD input order are saved for each run. Random VAD input order is shuffled once per participant and stays fixed for every clip within that run; different participants can receive the same order. Fixed input order always presents Valence, Arousal, then Dominance. Experiments saved before this setting was introduced retain their cycle through all six permutations across completed participant runs; an interrupted attempt does not consume their next counterbalancing position. Copying an older experiment’s settings selects random VAD input order for the new experiment.
+In eight-pack experiments, each collection clip independently receives one of the six possible VAD orders. Adjacent clips can receive the same order. Replaying a clip keeps its order, and the saved response records the order shown alongside the three named ratings. The experiment’s clip-order setting determines the sequence of recordings separately.
 
-On completion, return the device to the researcher. Choose **Researcher: return to Setup**, enter the next participant name, and select **Run again**. Separate runs remain separate records even when a name is reused.
+Single-pack experiments retain their original protocol. Fixed order presents valence, arousal, then dominance. Random order shuffles the scales once per participant. Single-pack experiments saved before the input-order setting was introduced cycle through all six permutations across completed runs.
+
+The final submission opens the thank-you screen. The participant stays there and notifies the researcher. To start the next run, the researcher chooses **Researcher: return to Setup**, enters the next participant name, and selects **Run again**. Separate runs remain separate records even when a name is reused.
 
 There is no resume or recovery flow for an interrupted participant attempt. Reloading or leaving the app, a playback or submission failure, or **End and discard** ends the attempt and removes its responses. An unfinished attempt left by an interrupted process is discarded on startup. Start a fresh session after resolving the interruption. Completed sessions are retained and are the only participant records included in Data.
 

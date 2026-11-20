@@ -1,0 +1,60 @@
+.experiment-pack-field {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.experiment-pack-field label {
+  font-weight: 600;
+}
+.experiment-pack-field select {
+  width: 100%;
+  min-width: 0;
+}
+.experiment-pack-field small,
+.experiment-pack-field details {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.experiment-pack-field details,
+.pack-overlaps,
+.assigned-pack-list dd {
+  overflow-wrap: anywhere;
+}
+.experiment-pack-field details {
+  margin: 0;
+}
+.experiment-pack-field details p {
+  margin: 0.4rem 0;
+}
+.pack-overlaps {
+  border: 1px solid #d6c3a0;
+  border-radius: 5px;
+  background: #fbf6eb;
+  color: #5c4524;
+  padding: 0.65rem 0.85rem;
+  margin: 1rem 0 0;
+  font-size: 0.875rem;
+}
+.pack-overlaps p,
+.pack-overlaps ul {
+  margin: 0.6rem 0 0;
+}
+.assigned-pack-list > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  gap: 1rem;
+  margin: 0.4rem 0;
+}
+.assigned-pack-list dt {
+  color: var(--muted);
+}
+.assigned-pack-list dd {
+  margin: 0;
+}
+@media (max-width: 680px) {
+  .experiment-packs .fields {
+    gap: 1rem;
+  }
+}
