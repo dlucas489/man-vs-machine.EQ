@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { api, message } from "./api";
 import { ManikinScale } from "./DimensionCalibration";
 import { ParticipantOnboarding } from "./ParticipantOnboarding";
@@ -16,6 +16,29 @@ const anchors: Record<Dimension, [string, string]> = {
 };
 const title = (value: string) => value[0].toUpperCase() + value.slice(1);
 
+function PlaybackTimer({ audio, playing }: {
+  audio: RefObject<HTMLAudioElement | null>;
+  playing: boolean;
+}) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const player = audio.current;
+    if (!player) return;
+    setElapsed(player.currentTime);
+    if (!playing) return;
+
+    let frame: number;
+    const tick = () => {
+      setElapsed(player.currentTime);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [audio, playing]);
+
+  return <span role="timer" aria-label="Elapsed time in seconds">{elapsed.toFixed(2)}</span>;
+}
+
 export function Participant({
   session,
   onUpdate,
@@ -29,7 +52,6 @@ export function Participant({
   const [pending, setPending] = useState<"playback" | "submission" | "discard" | null>(null);
   const busy = pending !== null;
   const [playing, setPlaying] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
   const [failure, setFailure] = useState("");
   const [discarded, setDiscarded] = useState(false);
   const [discardError, setDiscardError] = useState("");
@@ -230,7 +252,6 @@ export function Participant({
           src={`/api/audio/${clip.id}`}
           preload="auto"
           onEnded={() => void ended()}
-          onTimeUpdate={() => setElapsed(audio.current?.currentTime || 0)}
           onPause={() => {
             if (
               playingRef.current &&
@@ -264,19 +285,13 @@ export function Participant({
                 : "Listening complete"
               : "Listen to clip"}
         </button>
-        <span role="status">
-          {playing
-            ? `${Math.floor(elapsed)} / ${Math.ceil(clip.duration)} seconds · Ratings follow playback`
-            : clip.playback.ended
-              ? "Now rate the emotion expressed by the speaker."
-              : `${Math.ceil(clip.duration)} seconds · ${experiment.max_plays === 1 ? "One listen" : `Up to ${experiment.max_plays} listens`}`}
-        </span>
+        <PlaybackTimer audio={audio} playing={playing} />
       </section>
-      {(!clip.playback.ended || playing) && (
-        <p className="rating-status" role="status">
-          Ratings unlock after the clip finishes.
-        </p>
-      )}
+      <div role="status">
+        {clip.playback.ended && !playing && (
+          <p className="rating-status">Now rate the emotion expressed by the speaker.</p>
+        )}
+      </div>
       <form
         onSubmit={(event) => {
           event.preventDefault();

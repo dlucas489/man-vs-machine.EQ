@@ -10,6 +10,7 @@ from . import calibration
 from .schemas import Input
 from .storage import identifier, timestamp
 
+SOUND_CHECK_GOAL = 3
 # Tone recordings in the bundled sound-check answer key.
 SAMPLE_TRIALS = ("02", "04", "05", "07", "10")
 
@@ -34,13 +35,12 @@ class OnboardingAction(Input):
     version: int = Field(ge=0, strict=True)
     demo_index: int | None = Field(default=None, strict=True, ge=0, le=1)
     contains_beep: bool | None = Field(default=None, strict=True)
-    audio_type: Literal["tone", "silence", "speech"] | None = None
     score: SamScore | None = None
     scores: SamRatings | None = None
 
     @model_validator(mode="after")
     def answer_requires_choice(self):
-        choices = sum(value is not None for value in (self.contains_beep, self.audio_type, self.score, self.scores))
+        choices = sum(value is not None for value in (self.contains_beep, self.score, self.scores))
         if choices != (1 if self.action == "answer" else 0):
             raise ValueError("Submit exactly one choice when answering a trial")
         if self.demo_index is not None and self.action not in ("play", "ended"):
@@ -50,21 +50,16 @@ class OnboardingAction(Input):
 
 def welcome(assigned):
     sound_ids = {item["clip_id"] for item in assigned["sound_check"]}
-    speech_ids = {item["clip_id"] for item in assigned["speech_check"]}
-
-    def sample_priority(number):
-        clip_id = f"clip-audio-check-trial-{number}"
-        return clip_id in sound_ids, clip_id in speech_ids
-
-    sample = min(SAMPLE_TRIALS, key=sample_priority)
+    sample = next((number for number in SAMPLE_TRIALS
+                   if f"clip-audio-check-trial-{number}" not in sound_ids), SAMPLE_TRIALS[0])
     return {"stage": "welcome", "version": 0, "correct": 0, "sample": sample}
 
 
-def next_listening_trial(state):
+def next_sound_trial(state):
     # The target is removed only when answered correctly. Each draw consumes a file.
     pool = state["pools"][state["targets"][-1]]
     if not pool:
-        state["stage"] = "sound_exhausted" if state["stage"] == "sound_check" else "speech_exhausted"
+        state["stage"] = "sound_exhausted"
         state.pop("trial", None)
         return
     state["trial"] = {
@@ -77,76 +72,36 @@ def begin_sound_check(state, assigned):
     pools = {"tone": [], "silence": []}
     for item in assigned["sound_check"]:
         pools["tone" if item["contains_beep"] else "silence"].append(item["clip_id"])
-    # A bundled sample enters this pack only when all five bundled tones were
-    # assigned. Four distinct tones then remain, enough for either split.
     sample_id = f"clip-audio-check-trial-{state['sample']}"
     if sample_id in pools["tone"]:
         pools["tone"].remove(sample_id)
-    splits = [n for n in (2, 3)
-              if len(pools["tone"]) >= n and len(pools["silence"]) >= 5 - n]
+    splits = [tones for tones in range(1, SOUND_CHECK_GOAL)
+              if len(pools["tone"]) >= tones and len(pools["silence"]) >= SOUND_CHECK_GOAL - tones]
     if not splits:
-        raise ValueError("Sound Check needs five distinct trials, with two or three of each type")
+        raise ValueError("Sound Check needs three distinct clips including both tone and silence")
     tones = rng.choice(splits)
-    speech_ids = {item["clip_id"] for item in assigned["speech_check"]}
     for pool in pools.values():
         rng.shuffle(pool)
-        # Draw from the end: save clips that also belong to Speech Check for last.
-        pool.sort(key=lambda clip_id: clip_id not in speech_ids)
-    targets = ["tone"] * tones + ["silence"] * (5 - tones)
+    targets = ["tone"] * tones + ["silence"] * (SOUND_CHECK_GOAL - tones)
     rng.shuffle(targets)
-    state.update(stage="sound_check", pools=pools, targets=targets, heard=[])
-    next_listening_trial(state)
+    state.update(stage="sound_check", pools=pools, targets=targets)
+    next_sound_trial(state)
 
 
-def begin_speech_check(state, items, records):
-    rng = random.SystemRandom()
-    pools = {"tone": [], "silence": [], "speech": []}
-    excluded = set()
-    if not state.get("speech_restarted"):
-        excluded.update(state["sound_heard"])
-        excluded.add(f"clip-audio-check-trial-{state['sample']}")
-    for item in items:
-        if item["clip_id"] not in excluded:
-            pools[item["audio_type"]].append(item["clip_id"])
-    targets = list(pools)
-    rng.shuffle(targets)
-    for pool in pools.values():
-        rng.shuffle(pool)
-    # Use the same listening window for every class, including short tones and silence.
-    window = max(records[("clips", item["clip_id"])]["duration"] for item in items)
-    state.pop("last_correct", None)
-    state.update(stage="speech_trials", correct=0, heard=[], pools=pools, targets=targets,
-                 window_seconds=window)
-    if all(pools.values()):
-        next_listening_trial(state)
-    else:
-        state["stage"] = "speech_exhausted"
-
-
-def answer_listening_trial(state, request):
-    if state["stage"] == "sound_check":
-        if request.contains_beep is None:
-            raise ValueError("Choose tone or silence for Sound Check")
-        answer = "tone" if request.contains_beep else "silence"
-    else:
-        if request.audio_type is None:
-            raise ValueError("Choose tone, silence, or speech for Speech Check")
-        answer = request.audio_type
+def answer_sound_trial(state, request):
+    if request.contains_beep is None:
+        raise ValueError("Choose tone or silence for Sound Check")
+    answer = "tone" if request.contains_beep else "silence"
     correct = answer == state["targets"][-1]
     state["last_correct"] = correct
     if correct:
         state["targets"].pop()
         state["correct"] += 1
     if state["targets"]:
-        next_listening_trial(state)
+        next_sound_trial(state)
     else:
         del state["trial"], state["pools"], state["targets"]
-        if state["stage"] == "sound_check":
-            state["sound_heard"] = state.pop("heard")
-            state["stage"] = "speech_check"
-        else:
-            state["stage"] = "equipment_confirmed"
-            del state["window_seconds"]
+        state["stage"] = "equipment_confirmed"
 
 
 def update_playback(state, request, records):
@@ -166,12 +121,10 @@ def update_playback(state, request, records):
     can_play = trial["playback"] == "ready" or (replayable and trial["playback"] == "ended")
     if action == "play" and can_play:
         trial.update(playback="playing", started_at=timestamp())
-        if state["stage"] in ("sound_check", "speech_trials"):
-            state["heard"].append(trial["clip_id"])
     elif action == "ended" and trial["playback"] == "playing":
         duration = records[("clips", trial["clip_id"])]["duration"]
         elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(trial["started_at"])
-        minimum_seconds = state.get("window_seconds", max(0, duration - 0.5))
+        minimum_seconds = max(0, duration - 0.5)
         if elapsed.total_seconds() < minimum_seconds:
             raise ValueError("Listen to the complete clip before answering")
         trial["playback"] = "ended"
@@ -196,8 +149,6 @@ def apply_action(state, request, experiment, records):
         calibration.combined_step(state, request, experiment, records)
     elif action == "begin" and stage == "welcome":
         begin_sound_check(state, experiment["onboarding_items"])
-    elif action == "begin" and stage == "speech_check":
-        begin_speech_check(state, experiment["onboarding_items"]["speech_check"], records)
     elif action == "continue" and stage == "equipment_confirmed":
         state["stage"] = "sam_intro"
     elif action == "continue" and stage == "sam_intro":
@@ -213,15 +164,10 @@ def apply_action(state, request, experiment, records):
     elif action == "restart" and stage == "sound_exhausted":
         state.clear()
         state.update(welcome(experiment["onboarding_items"]))
-    elif action == "restart" and stage == "speech_exhausted":
-        checkpoint = {"stage": "speech_check", "correct": 5, "sample": state["sample"],
-                      "sound_heard": state["sound_heard"], "speech_restarted": True}
-        state.clear()
-        state.update(checkpoint)
-    elif stage in ("sound_check", "speech_trials") and action == "answer":
+    elif stage == "sound_check" and action == "answer":
         if state["trial"]["playback"] != "ended":
             raise ValueError("Finish the current listening step first")
-        answer_listening_trial(state, request)
+        answer_sound_trial(state, request)
     else:
         raise ValueError("This action is unavailable at this onboarding stage")
     state.update(version=request.version + 1, last_action=submitted)
@@ -230,6 +176,8 @@ def apply_action(state, request, experiment, records):
 def participant_view(session):
     state = session["onboarding"]
     result = {key: state[key] for key in ("stage", "version", "correct")}
+    if state["stage"] in ("sound_check", "equipment_confirmed"):
+        result["sound_check_total"] = SOUND_CHECK_GOAL
     if state["stage"] == "welcome":
         result["preview_url"] = f"/api/sound-check/sample/{state['sample']}"
     if "last_correct" in state:
@@ -259,6 +207,4 @@ def participant_view(session):
             "audio_url": f"{audio_base}/{trial['id']}",
             "playback": trial["playback"],
         }
-        if state["stage"] == "speech_trials":
-            result["trial"]["window_seconds"] = state["window_seconds"]
     return result

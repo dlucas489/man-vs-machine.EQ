@@ -99,11 +99,6 @@
   border-bottom: 1px solid var(--border);
 }
 
-.sam-introduction figcaption {
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
 .worked-examples {
   border-top: 1px solid var(--border);
   margin: 1.5rem 0;

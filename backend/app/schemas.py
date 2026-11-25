@@ -55,7 +55,8 @@ class PackImport(Input):
 
 class OnboardingPacks(Input):
     sound_check: str
-    speech_check: str
+    # Older clients can still copy an experiment that assigned a Speech Check pack.
+    speech_check: str | None = Field(default=None, exclude=True)
     valence_1d: str
     arousal_1d: str
     dominance_1d: str

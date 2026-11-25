@@ -93,9 +93,8 @@ export function SamIntroduction() {
       <p>These drawings make up the Self-Assessment Manikin (SAM), a standardized picture scale for describing emotion.</p>
       <figure className="sam-introduction">
         {dimensions.map((dimension) => <ManikinScale key={dimension} dimension={dimension} />)}
-        <figcaption>Figure 1. The three SAM scales.</figcaption>
       </figure>
-      <p>You’ll use these scales to rate the valence, arousal, and dominance you hear in the speaker’s voice. Choose a score from 1 to 5 on each scale. Half-points fall between two drawings.</p>
+      <p>You’ll use these scales to rate the valence, arousal, and dominance you hear in the speaker’s voice. Choose a score from 1 to 5 on each scale.</p>
     </>
   );
 }
@@ -187,7 +186,7 @@ export function DimensionCalibration({
     const ready = trial?.playback === "ended";
     return (
       <>
-        <p>Listen to the clip, then rate the speaker’s {dimension}.</p>
+        <p>Rate the speaker’s {dimension}.</p>
         {player}
         <form onSubmit={(event) => {
           event.preventDefault();

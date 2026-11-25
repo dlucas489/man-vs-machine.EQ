@@ -16,9 +16,8 @@ export function CombinedCalibration({
   if (stage === "calibration_3d") {
     return (
       <>
-        <p>Listen to each practice clip, then rate the valence, arousal, and dominance you hear in the speaker’s voice. Use the same 1–5 scales, including half-points.</p>
-        <p>A clip passes when at least two of your three ratings are within one point of their reference scores. Exactly one point above or below counts. After you submit, you’ll see your ratings alongside the references.</p>
-        <p>Pass three different clips to finish calibration. Each clip you pass stays counted, even if you miss a later one.</p>
+        <p>Listen to each practice clip, then rate the valence, arousal, and dominance you hear in the speaker’s voice.</p>
+        <p>After you submit, you’ll see your ratings alongside the references.</p>
         <button disabled={busy} onClick={() => onAction("begin")}>Begin calibration</button>
       </>
     );
