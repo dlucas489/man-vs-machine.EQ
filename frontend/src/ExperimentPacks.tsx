@@ -6,8 +6,7 @@ type Role = OnboardingRole | "collection";
 export type PackAssignments = Partial<Record<Role, string>>;
 
 const slots: { role: Role; label: string; empty: string }[] = [
-  { role: "sound_check", label: "Sound Check", empty: "Needs five or more tone and silence trials, with at least two of each." },
-  { role: "speech_check", label: "Speech Check", empty: "Needs a tone, silence, and speech recording with known answers." },
+  { role: "sound_check", label: "Sound Check", empty: "Needs at least three clips, including both tone and silence." },
   { role: "valence_1d", label: "Valence 1D", empty: "Needs a demonstration and a practice clip with reference scores." },
   { role: "arousal_1d", label: "Arousal 1D", empty: "Needs a demonstration and a practice clip with reference scores." },
   { role: "dominance_1d", label: "Dominance 1D", empty: "Needs a demonstration and a practice clip with reference scores." },
@@ -23,16 +22,7 @@ function eligible(role: Role, pack: Pack) {
   if (role === "sound_check") {
     const tones = items.filter((item) => item.contains_beep === true).length;
     const silences = items.filter((item) => item.contains_beep === false).length;
-    return tones + silences === items.length && tones >= 2 && silences >= 2 && items.length >= 5;
-  }
-
-  if (role === "speech_check") {
-    const classes = new Set(items.map((item) => (
-      item.contains_beep === undefined
-        ? item.reference_id ? "speech" : undefined
-        : item.contains_beep ? "tone" : "silence"
-    )));
-    return classes.size === 3 && !classes.has(undefined);
+    return tones + silences === items.length && tones > 0 && silences > 0 && items.length >= 3;
   }
 
   const minimum = role === "examples" ? 1 : role === "calibration_3d" ? 3 : 2;

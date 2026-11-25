@@ -9,10 +9,7 @@ const checkTitles: Record<OnboardingView["stage"], string> = {
   welcome: "Welcome",
   sound_check: "Sound Check",
   sound_exhausted: "Sound Check",
-  speech_check: "Sound Check complete",
-  speech_trials: "Speech Check",
-  speech_exhausted: "Speech Check",
-  equipment_confirmed: "Listening checks complete",
+  equipment_confirmed: "Sound Check complete",
   sam_intro: "The Self-Assessment Manikin",
   valence_1d: "Understanding valence",
   arousal_1d: "Understanding arousal",
@@ -28,8 +25,7 @@ const checkTitles: Record<OnboardingView["stage"], string> = {
   "3d_exhausted": "Combined calibration",
   collection_intro: "Data collection",
 };
-const audioLabels = { tone: "Tone", silence: "Silence", speech: "Speech" };
-type AudioType = keyof typeof audioLabels;
+const soundChoices = ["Tone", "Silence"] as const;
 
 export function ParticipantOnboarding({
   session,
@@ -48,20 +44,16 @@ export function ParticipantOnboarding({
   const { id: sessionId, experiment, total } = session;
   const [busy, setBusy] = useState(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
-  const [answer, setAnswer] = useState<AudioType | null>(null);
+  const [answer, setAnswer] = useState<(typeof soundChoices)[number] | null>(null);
   const [ending, setEnding] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const pending = useRef(false);
   const playingTrial = useRef(false);
-  const playbackStarted = useRef<number | null>(null);
-  const responseTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     const player = audio.current;
     return () => {
-      window.clearTimeout(responseTimer.current);
-      playbackStarted.current = null;
       playingTrial.current = false;
       player?.pause();
     };
@@ -76,7 +68,7 @@ export function ParticipantOnboarding({
 
   async function act(
     action: Action,
-    response: { contains_beep?: boolean; audio_type?: AudioType; score?: number; scores?: VAD; demo_index?: number } = {},
+    response: { contains_beep?: boolean; score?: number; scores?: VAD; demo_index?: number } = {},
     player = audio.current,
   ) {
     if (pending.current) return;
@@ -117,19 +109,6 @@ export function ParticipantOnboarding({
     }
   }
 
-  function trialEnded() {
-    playingTrial.current = false;
-    // Each speech trial opens its response at the same point in the listening window.
-    if (trial?.window_seconds && playbackStarted.current !== null) {
-      const remaining = playbackStarted.current + trial.window_seconds * 1000 - performance.now();
-      if (remaining > 0) {
-        responseTimer.current = window.setTimeout(() => void act("ended"), Math.ceil(remaining));
-        return;
-      }
-    }
-    void act("ended");
-  }
-
   async function finish() {
     if (pending.current) return;
     pending.current = true;
@@ -148,10 +127,6 @@ export function ParticipantOnboarding({
 
   const combined = stage === "calibration_3d" || stage.startsWith("3d_");
   const combinedProgress = combined && (stage !== "calibration_3d" || onboarding.correct > 0);
-  const checkingSpeech = stage === "speech_trials";
-  const checking = stage === "sound_check" || checkingSpeech;
-  const checkGoal = checkingSpeech ? 3 : 5;
-  const choices: AudioType[] = checkingSpeech ? ["tone", "silence", "speech"] : ["tone", "silence"];
   const dimension = onboarding.dimension;
   let title = dimension && stage.startsWith("1d_")
     ? `${dimension[0].toUpperCase()}${dimension.slice(1)} ${checkTitles[stage]}`
@@ -172,10 +147,10 @@ export function ParticipantOnboarding({
         ref={audio}
         src={trial.audio_url}
         preload="auto"
-        onPlaying={() => {
-          playbackStarted.current ??= performance.now();
+        onEnded={() => {
+          playingTrial.current = false;
+          void act("ended");
         }}
-        onEnded={trialEnded}
         onPause={(event) => {
           if (playingTrial.current && !event.currentTarget.ended) {
             playingTrial.current = false;
@@ -200,12 +175,12 @@ export function ParticipantOnboarding({
         <h1
           ref={heading}
           tabIndex={-1}
-          aria-describedby={example || combinedProgress ? "stage-progress" : undefined}
+          aria-describedby={onboarding.sound_check_total || example || combinedProgress ? "stage-progress" : undefined}
           data-result={feedback && (feedback.passed ? "pass" : "miss")}
         >
           {title}
         </h1>
-        {checking && <span>{onboarding.correct} of {checkGoal} correct</span>}
+        {onboarding.sound_check_total && <span id="stage-progress">{onboarding.correct}/{onboarding.sound_check_total}</span>}
         {example && <span id="stage-progress">Example {example.number} of {example.total}</span>}
         {combinedProgress && <span id="stage-progress">{onboarding.correct} of 3 clips passed</span>}
       </div>
@@ -245,21 +220,13 @@ export function ParticipantOnboarding({
               clear and comfortable.
             </span>
           </section>
-          <p>Once the Sound Check is complete, please keep your listening settings consistent.</p>
           <button disabled={busy} onClick={() => void act("begin")}>Start Sound Check</button>
         </>
       )}
 
-      {stage === "speech_check" && (
-        <>
-          <p>You correctly identified five clips. Next, you’ll hear clips containing a tone, silence, or spoken English.</p>
-          <p>Identify each type of audio once to complete the Speech Check.</p>
-          <button disabled={busy} onClick={() => void act("begin")}>Start Speech Check</button>
-        </>
-      )}
       {stage === "equipment_confirmed" && (
         <>
-          <p>You’ve passed the Sound Check and Speech Check. Your equipment is ready for this experiment.</p>
+          <p>Keep your headphones on and use the same volume for the rest of the experiment.</p>
           <p>Your task is to listen to each recording and rate the emotion the speaker conveys. The next screens introduce the three terms you’ll use.</p>
           <button disabled={busy} onClick={() => void act("continue")}>Continue</button>
         </>
@@ -270,19 +237,15 @@ export function ParticipantOnboarding({
           <button disabled={busy} onClick={() => void act("continue")}>Continue</button>
         </>
       )}
-      {checking && trial && (
+      {stage === "sound_check" && trial && (
         <>
           <progress
             className="session-progress"
             value={onboarding.correct}
-            max={checkGoal}
+            max={onboarding.sound_check_total}
             aria-label={`Correct ${title} answers`}
           />
-          <p>
-            {checkingSpeech
-              ? "Listen to the entire clip, then choose whether you heard a tone, silence, or spoken English."
-              : "Listen to the entire clip, then choose whether you heard the tone or silence. Five correct answers complete the Sound Check."}
-          </p>
+          <p>Listen to each clip and choose whether you heard the tone or silence.</p>
           {onboarding.last_correct !== undefined && (
             <p role="status" className="notice">
               {onboarding.last_correct
@@ -294,13 +257,13 @@ export function ParticipantOnboarding({
           <form onSubmit={(event) => {
             event.preventDefault();
             if (answer !== null && trial.playback === "ended") {
-              void act("answer", checkingSpeech ? { audio_type: answer } : { contains_beep: answer === "tone" });
+              void act("answer", { contains_beep: answer === "Tone" });
             }
           }}>
             <fieldset className="rating-scale" disabled={busy || trial.playback !== "ended"}>
               <legend>What did you hear?</legend>
               <div className="rating-choices">
-                {choices.map((choice) => (
+                {soundChoices.map((choice) => (
                   <label key={choice}>
                     <input
                       type="radio"
@@ -309,7 +272,7 @@ export function ParticipantOnboarding({
                       onChange={() => setAnswer(choice)}
                       required
                     />
-                    <span>{audioLabels[choice]}</span>
+                    <span>{choice}</span>
                   </label>
                 ))}
               </div>
@@ -319,14 +282,10 @@ export function ParticipantOnboarding({
         </>
       )}
 
-      {(stage === "sound_exhausted" || stage === "speech_exhausted") && (
+      {stage === "sound_exhausted" && (
         <>
           {onboarding.last_correct === false && <p role="status">Incorrect</p>}
-          <p>
-            {stage === "speech_exhausted"
-              ? "There are no more clips available for this attempt. Select Restart to try the Speech Check again. Your Sound Check is complete."
-              : "You’ve used all available clips for this check. Select Restart to return to the headphone setup and try the Sound Check again."}
-          </p>
+          <p>You’ve used all available clips for this check. Select Restart to return to the headphone setup and try the Sound Check again.</p>
           <button disabled={busy} onClick={() => void act("restart")}>Restart</button>
         </>
       )}

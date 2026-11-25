@@ -78,23 +78,12 @@ def onboarding_items(selections, records):
     for role, pack_id in selections.items():
         pack = records[("packs", pack_id)]
         items = [dict(item) for item in pack["items"]]
-        if role in ("sound_check", "speech_check"):
-            labels = []
-            for item in items:
-                if isinstance(item.get("contains_beep"), bool):
-                    label = "tone" if item["contains_beep"] else "silence"
-                elif role == "speech_check" and item.get("reference_id"):
-                    label = "speech"
-                else:
-                    raise ValueError(f'{pack["name"]} has a clip without a listening-check answer key')
-                item["audio_type"] = label
-                labels.append(label)
-            if role == "sound_check" and (
-                len(items) < 5 or min(labels.count("tone"), labels.count("silence")) < 2
-            ):
-                raise ValueError("Sound Check needs five trials including at least two tones and two silences")
-            if role == "speech_check" and set(labels) != {"tone", "silence", "speech"}:
-                raise ValueError("Speech Check needs tone, silence, and speech trials")
+        if role == "sound_check":
+            answers = [item.get("contains_beep") for item in items]
+            if any(not isinstance(answer, bool) for answer in answers):
+                raise ValueError(f'{pack["name"]} has a clip without a listening-check answer key')
+            if len(items) < onboarding.SOUND_CHECK_GOAL or set(answers) != {True, False}:
+                raise ValueError("Sound Check needs three clips including both tone and silence")
         else:
             minimum = {"examples": 1, "calibration_3d": 3}.get(role, 2)
             if len(items) < minimum:

@@ -47,7 +47,6 @@ export type PackDetail = Pack & { clips: Clip[] };
 type StudyClip = Clip & { reference: NonNullable<Clip["reference"]> };
 export type OnboardingRole =
   | "sound_check"
-  | "speech_check"
   | "valence_1d"
   | "arousal_1d"
   | "dominance_1d"
@@ -86,9 +85,6 @@ export type OnboardingView = {
     | "welcome"
     | "sound_check"
     | "sound_exhausted"
-    | "speech_check"
-    | "speech_trials"
-    | "speech_exhausted"
     | "equipment_confirmed"
     | "sam_intro"
     | "valence_1d"
@@ -106,6 +102,7 @@ export type OnboardingView = {
     | "collection_intro";
   version: number;
   correct: number;
+  sound_check_total?: number;
   preview_url?: string;
   dimension?: Dimension;
   example?: {
@@ -128,7 +125,6 @@ export type OnboardingView = {
   trial?: {
     audio_url: string;
     playback: "ready" | "playing" | "ended";
-    window_seconds?: number;
   };
   last_correct?: boolean;
 };

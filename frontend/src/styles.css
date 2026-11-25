@@ -881,6 +881,9 @@ button.name-save {
   font-size: 0.85rem;
   color: var(--muted);
 }
+.playback [role="timer"] {
+  font-variant-numeric: tabular-nums;
+}
 .listen-button {
   min-width: 185px;
 }
