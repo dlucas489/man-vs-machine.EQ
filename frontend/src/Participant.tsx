@@ -287,11 +287,11 @@ export function Participant({
         </button>
         <PlaybackTimer audio={audio} playing={playing} />
       </section>
-      <p className="rating-status" role="status">
-        {clip.playback.ended && !playing
-          ? "Now rate the emotion expressed by the speaker."
-          : "Ratings unlock after the clip finishes."}
-      </p>
+      <div role="status">
+        {clip.playback.ended && !playing && (
+          <p className="rating-status">Now rate the emotion expressed by the speaker.</p>
+        )}
+      </div>
       <form
         onSubmit={(event) => {
           event.preventDefault();
