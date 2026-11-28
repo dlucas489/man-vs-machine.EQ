@@ -54,7 +54,7 @@ export type OnboardingRole =
   | "calibration_3d";
 
 export type Experiment = {
-  onboarding_packs?: Record<OnboardingRole, string>;
+  onboarding_packs?: Record<OnboardingRole, string> & { speech_check?: string };
   id: string;
   name: string;
   pack_id: string;
