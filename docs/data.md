@@ -52,7 +52,7 @@ Enter a participant name in Setup and choose **Start collecting**. Only one part
 
 The three rating scales remain visible before and during playback, with their inputs disabled until the clip finishes. During an allowed replay, inputs lock again and retain any selected ratings. No response is preselected; all three dimensions are required before submitting. Each submission is saved immediately, and submitted responses cannot be edited. Five SAM pictorial anchors accompany each configured numerical scale. This adapts the artwork to the response scale; artwork attribution is in `THIRD_PARTY_NOTICES.md`.
 
-In eight-pack experiments, each collection clip independently receives one of the six possible VAD orders. Adjacent clips can receive the same order. Replaying a clip keeps its order, and the saved response records the order shown alongside the three named ratings. The experiment’s clip-order setting determines the sequence of recordings separately.
+New seven-pack experiments default to Valence → Arousal → Dominance on every collection clip. To randomize the scales, choose **Random per collection clip** under **VAD input order** in Setup. Each clip then independently receives one of the six possible VAD orders. Replaying a clip keeps its order, and the saved response records the order shown alongside the three named ratings. The sequence of recordings is set separately.
 
 Single-pack experiments retain their original protocol. Fixed order presents valence, arousal, then dominance. Random order shuffles the scales once per participant. Single-pack experiments saved before the input-order setting was introduced cycle through all six permutations across completed runs.
 

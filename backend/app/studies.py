@@ -121,7 +121,6 @@ def create_experiment(request):
             if "scale" in request.model_fields_set and protocol["scale"] != scale:
                 raise ValueError("Enriched experiments use the 1–5 scale in half-point steps")
             protocol["scale"] = scale
-            protocol["input_order"] = "random"
             protocol["onboarding_items"] = onboarding_items(protocol["onboarding_packs"], records)
         experiment = {
             "id": identifier("experiment"), "created_at": timestamp(),
@@ -288,8 +287,11 @@ def update_onboarding(session_id, request):
         state = session["onboarding"]
         onboarding.apply_action(state, request, experiment, records)
         if state["stage"] == "collection":
-            rng = random.SystemRandom()
-            session["dimension_orders"] = [list(rng.choice(QUESTION_ORDERS)) for _ in session["order"]]
+            # The old Speech Check protocol always randomized collection scales.
+            if (experiment.get("input_order") != "fixed"
+                    or experiment["onboarding_packs"].get("speech_check")):
+                rng = random.SystemRandom()
+                session["dimension_orders"] = [list(rng.choice(QUESTION_ORDERS)) for _ in session["order"]]
             session["collection_begin_version"] = request.version
             del session["onboarding"]
         store.persist(records)

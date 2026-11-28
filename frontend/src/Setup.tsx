@@ -16,6 +16,13 @@ const template =
 const defaultInstructions =
   "Listen to each complete clip. Then rate the emotion expressed by the speaker on all three scales.";
 const emptyParticipant = { name: "", age: "", sex: "" };
+const fixedVadOrder = "Valence → Arousal → Dominance";
+const randomVadOrder = "Random per collection clip";
+
+function experimentInputOrder(experiment: Experiment) {
+  if (experiment.onboarding_packs?.speech_check) return "random";
+  return experiment.input_order ?? (experiment.onboarding_packs ? "random" : undefined);
+}
 
 function DeleteConfirmation({
   kind,
@@ -56,6 +63,7 @@ function DeleteConfirmation({
 }
 
 function Protocol({ experiment }: { experiment: Experiment }) {
+  const inputOrder = experimentInputOrder(experiment);
   return (
     <>
       <dl className="protocol-summary">
@@ -76,13 +84,11 @@ function Protocol({ experiment }: { experiment: Experiment }) {
         <div>
           <dt>VAD input order</dt>
           <dd>
-            {experiment.onboarding_packs
-              ? "Random per collection clip"
-              : experiment.input_order === "random"
-                ? "Random per participant"
-                : experiment.input_order === "fixed"
-                  ? "Valence → Arousal → Dominance"
-                  : "Counterbalanced per participant"}
+            {inputOrder === "fixed"
+              ? fixedVadOrder
+              : inputOrder === "random"
+                ? experiment.onboarding_packs ? randomVadOrder : "Random per participant"
+                : "Counterbalanced per participant"}
           </dd>
         </div>
         <div>
@@ -219,6 +225,7 @@ export function Setup({
   );
   const [assignments, setAssignments] = useState<PackAssignments>({});
   const [instructions, setInstructions] = useState(defaultInstructions);
+  const [inputOrder, setInputOrder] = useState<"fixed" | "random">("fixed");
   const [maxPlays, setMaxPlays] = useState(1);
   const [creatingPack, setCreatingPack] = useState(false);
   const [packMethod, setPackMethod] = useState<"import" | "selection">(
@@ -447,6 +454,7 @@ export function Setup({
     setExperimentName(`${experiment.name} · next`);
     setAssignments({ ...experiment.onboarding_packs, collection: experiment.pack_id });
     setInstructions(experiment.instructions);
+    setInputOrder(experimentInputOrder(experiment) ?? "fixed");
     setMaxPlays(experiment.max_plays);
     setNotice(
       experiment.onboarding_packs
@@ -1327,7 +1335,7 @@ export function Setup({
                     instructions,
                     scale: { minimum: 1, maximum: 5, step: 0.5 },
                     order: "random",
-                    input_order: "random",
+                    input_order: inputOrder,
                     max_plays: maxPlays,
                   },
                 );
@@ -1370,7 +1378,8 @@ export function Setup({
                 </p>
               )}
               <p className="protocol-preview">
-                1–5 ratings in half-points · Random clip and VAD order ·{" "}
+                1–5 ratings in half-points · Random clip order ·{" "}
+                {inputOrder === "fixed" ? fixedVadOrder : "Random VAD order"} ·{" "}
                 {maxPlays === 1
                   ? "One listen per clip"
                   : `${maxPlays} listens per clip`}
@@ -1386,6 +1395,17 @@ export function Setup({
                   />
                 </Field>
                 <div className="fields two">
+                  <Field label="VAD input order">
+                    <select
+                      value={inputOrder}
+                      onChange={(event) =>
+                        setInputOrder(event.target.value === "random" ? "random" : "fixed")
+                      }
+                    >
+                      <option value="fixed">{fixedVadOrder}</option>
+                      <option value="random">{randomVadOrder}</option>
+                    </select>
+                  </Field>
                   <Field label="Listens per clip">
                     <input
                       type="number"
