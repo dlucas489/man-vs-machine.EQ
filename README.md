@@ -29,6 +29,8 @@ Open http://127.0.0.1:5173 once the terminal reports that the app is ready. Both
 
 Research records are stored in CSV. Detailed clip CSVs supply the scores. The master table is refreshed after every save and rebuilt at startup. 
 
+**To explore the included study results, open Data, select FINAL EXPERIMENT, and search for EN_006_S_4.wav. Play the clip and compare Annotator mean, Model mean, and Participant mean.**
+
 ## Workflow
 
 - **Data:** choose an experiment, search its audio, and select a recording to listen and compare VAD scores. Choose ground truth, individual model and participant scores, or model and participant means. Score selections stay selected across recordings and reloads.
